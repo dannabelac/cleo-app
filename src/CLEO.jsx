@@ -16614,8 +16614,19 @@ export default function CLEO(props){
 
           // ── Eventos tab
           cosTabAct==="eventos"&&(function(){
-            var evtAbiertos=(eventosInv||[]).filter(function(ev){ return ev.estado==="abierto"; });
-            var evtCerrados=(eventosInv||[]).filter(function(ev){ return ev.estado==="cerrado"; });
+            // Orden defensivo por fecha (más reciente primero) , mismo
+            // criterio que ya usa cleo_dual_read ("order by ei.fecha desc").
+            // Antes esta lista dependía por completo de que la sincronización
+            // estuviera sana para mostrarse en el orden correcto: un evento
+            // nuevo se agrega siempre al final del arreglo (ver creación de
+            // evento más abajo), y sin este sort, un corte de sync que
+            // impidiera refrescar desde el servidor dejaba los eventos
+            // nuevos permanentemente al final, visibles así hasta la
+            // siguiente sincronización exitosa. Ordenar aquí mismo hace que
+            // el orden sea correcto siempre, sin depender de eso.
+            var ordenarPorFechaDesc=function(a,b){ return (b.fecha||"")<(a.fecha||"")?-1:(b.fecha||"")>(a.fecha||"")?1:0; };
+            var evtAbiertos=(eventosInv||[]).filter(function(ev){ return ev.estado==="abierto"; }).sort(ordenarPorFechaDesc);
+            var evtCerrados=(eventosInv||[]).filter(function(ev){ return ev.estado==="cerrado"; }).sort(ordenarPorFechaDesc);
             var C_TEAL="#0D9488"; var C_TEAL_PALE="rgba(13,148,136,0.09)"; var C_TEAL_BORDER="rgba(13,148,136,0.25)";
             function rangoFecha(ev){
               var ini=ev.fecha||""; var fin=ev.fechaFin||"";
