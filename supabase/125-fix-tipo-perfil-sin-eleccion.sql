@@ -1,5 +1,23 @@
 -- ══════════════════════════════════════════════════════════════════════════════
--- 124-fix-tipo-perfil-sin-eleccion.sql
+-- 125-fix-tipo-perfil-sin-eleccion.sql
+--
+-- Numerado 125 (no 124) a propósito: otro chat ya aplicó y verificó en
+-- producción supabase/124-fix-hora-pedidos-created-at.sql (rama
+-- fix/hora-pedidos-dual-flush, commit ed5721c, created_at de pedidos usa
+-- fechaCreado del cliente) -- ese 124 ya existe en otra rama, este archivo
+-- toma el siguiente número libre para no chocar cuando ambas se integren.
+--
+-- CONFIRMADO byte a byte: la definición de cleo_dual_flush usada como base
+-- de este parche (exportada ANTES de empezar a investigar tipo_perfil) ya
+-- contenía el fix de horarios ("-- NUEVO 124: usa la hora real del
+-- cliente (fechaCreado)..." en la sección de pedidos) -- se re-exportó la
+-- definición vigente en producción al recibir este aviso y es IDÉNTICA,
+-- carácter por carácter, a la que ya se venía usando. El fix de horarios
+-- queda conservado intacto; el diff de este archivo contra la función
+-- viva contiene ÚNICAMENTE la corrección de tipo_perfil.
+--
+-- No incluye los 7 UPDATE históricos de created_at (esos ya se ejecutaron
+-- y verificaron aparte, por fuera de esta tarea, y no deben repetirse).
 --
 -- PROPUESTA, NO APLICADA. Corrige un bug real: cleo_dual_flush() auto-crea
 -- el negocio en el primer guardado que llega -- y ese primer guardado es
