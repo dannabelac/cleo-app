@@ -299,10 +299,23 @@ function nicePasoEje(maxVal, maxTicks) {
   const techo = Math.ceil(maxVal / paso) * paso;
   return { paso, techo };
 }
-function fmtEjeY(t, formatoDinero) {
-  if (t === 0) return "$0";
-  if (t >= 1000) return "$" + Math.round(t / 1000) + "k";
-  return "$" + formatoDinero(t);
+// Sin abreviar nunca ("2k") — dos ticks distintos (ej. 1800 y 2000) podían
+// redondear al mismo "2k" y verse como la misma altura con dos etiquetas
+// iguales. Valor real, con separador de miles, sin decimales (los ticks de
+// nicePasoEje ya son números "redondos").
+function fmtEjeY(t) {
+  return "$" + Math.round(t).toLocaleString(undefined, { maximumFractionDigits: 0 });
+}
+// Etiquetas del eje X: con pocos días se muestran todos. Con más (ej. vista
+// mensual), solo día 1, múltiplos de 5, el último día del rango, y el día
+// activo — en su posición real (nunca se re-espacian), igual que pidió
+// Danna: "1, 5, 10, 15, 20, 25 y el último día del mes".
+function mostrarEtiquetaDia(i, n, diaDeMes, activo) {
+  if (n <= 10) return true;
+  if (i === 0 || i === n - 1 || activo) return true;
+  // Valores exactos pedidos (1, 5, 10, 15, 20, 25) — no "%5" genérico, que en
+  // un mes de 31 días también marcaría el día 30 además del último (31).
+  return [1, 5, 10, 15, 20, 25].indexOf(diaDeMes) !== -1;
 }
 
 function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, formatoDinero, parseFechaLocal, FECHA_HOY }) {
@@ -320,9 +333,6 @@ function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, form
   // espaciados numéricamente).
   const ticksDesc = Array.from({ length: nTicks + 1 }, (_, i) => techo - i * paso);
 
-  const maxLabelsVisibles = isMobile ? 6 : 10;
-  const stepLabel = dias.length <= maxLabelsVisibles ? 1 : Math.ceil(dias.length / maxLabelsVisibles);
-
   const infoActivo = diaActivo ? (datos[diaActivo] || { monto: 0, count: 0 }) : null;
   const activoEsFutura = diaActivo ? diaActivo > FECHA_HOY : false;
 
@@ -339,7 +349,7 @@ function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, form
             {labelFechaLarga(diaActivo)} — {activoEsFutura ? "fecha futura" : infoActivo.monto > 0 ? "$" + formatoDinero(infoActivo.monto) + " vendido" : "sin ventas registradas"}
           </div>
         ) : (
-          <div style={{ fontSize: 12.5, color: "#9CA3AF" }}>Toca un día para ver su importe exacto</div>
+          <div style={{ fontSize: 12.5, color: "#9CA3AF" }}>Toca un día para ver qué vendiste</div>
         )}
       </div>
 
@@ -347,7 +357,7 @@ function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, form
         {/* Eje Y: montos, de mayor a menor, repartidos exactamente como las líneas de referencia */}
         <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", height: altura, flexShrink: 0, width: anchoColY, textAlign: "right" }}>
           {ticksDesc.map((t, i) => (
-            <div key={i} style={{ fontSize: 9.5, color: "#9CA3AF", fontWeight: 600, lineHeight: 1 }}>{fmtEjeY(t, formatoDinero)}</div>
+            <div key={i} style={{ fontSize: 9.5, color: "#9CA3AF", fontWeight: 600, lineHeight: 1 }}>{fmtEjeY(t)}</div>
           ))}
         </div>
 
@@ -382,8 +392,8 @@ function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, form
       <div style={{ display: "flex", gap: muchos ? 2 : 6, marginLeft: anchoColY + 8, marginTop: 4 }}>
         {dias.map((f, i) => {
           const activo = f === diaActivo;
-          const mostrarEtiqueta = i === 0 || i === dias.length - 1 || activo || i % stepLabel === 0;
           const d = parseFechaLocal(f);
+          const mostrarEtiqueta = mostrarEtiquetaDia(i, dias.length, d.getDate(), activo);
           return (
             <div key={f} style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
               {mostrarEtiqueta && (
@@ -395,6 +405,7 @@ function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, form
           );
         })}
       </div>
+      <div style={{ fontSize: 10.5, color: "#9CA3AF", textAlign: "center", marginTop: 4 }}>Día del mes</div>
     </div>
   );
 }
