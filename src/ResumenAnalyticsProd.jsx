@@ -285,6 +285,120 @@ function GraficaDias({ dias, datos, diaActivo, onSelect, isMobile, formatoDinero
   );
 }
 
+// ── Gráfica "Ventas por día" de Ver un período — eje en pesos con líneas de
+// referencia, sin barra artificial en días sin venta. Componente SEPARADO de
+// GraficaDias (arriba): "Comparar fechas" sigue usando GraficaDias tal cual,
+// sin ningún cambio, nunca se tocó su código para esta mejora.
+function nicePasoEje(maxVal, maxTicks) {
+  if (maxVal <= 0) return { paso: 1, techo: 1 };
+  const bruto = maxVal / maxTicks;
+  const mag = Math.pow(10, Math.floor(Math.log10(bruto)));
+  const norm = bruto / mag;
+  const pasoNorm = norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10;
+  const paso = pasoNorm * mag;
+  const techo = Math.ceil(maxVal / paso) * paso;
+  return { paso, techo };
+}
+function fmtEjeY(t, formatoDinero) {
+  if (t === 0) return "$0";
+  if (t >= 1000) return "$" + Math.round(t / 1000) + "k";
+  return "$" + formatoDinero(t);
+}
+
+function GraficaVentasPeriodo({ dias, datos, diaActivo, onSelect, isMobile, formatoDinero, parseFechaLocal, FECHA_HOY }) {
+  if (!dias || dias.length === 0) return null;
+  const altura = isMobile ? 130 : 150;
+  const anchoColY = isMobile ? 34 : 40;
+  const muchos = dias.length > 12;
+
+  const maxMonto = Math.max(0, ...dias.map(f => (datos[f] && datos[f].monto) || 0));
+  const { paso, techo } = nicePasoEje(maxMonto, 4);
+  const nTicks = Math.round(techo / paso);
+  // De arriba hacia abajo: techo primero (coincide con flex-direction column
+  // + justify-content:space-between, que reparte los N+1 ticks en pixeles
+  // exactamente proporcional porque los valores ya están igualmente
+  // espaciados numéricamente).
+  const ticksDesc = Array.from({ length: nTicks + 1 }, (_, i) => techo - i * paso);
+
+  const maxLabelsVisibles = isMobile ? 6 : 10;
+  const stepLabel = dias.length <= maxLabelsVisibles ? 1 : Math.ceil(dias.length / maxLabelsVisibles);
+
+  const infoActivo = diaActivo ? (datos[diaActivo] || { monto: 0, count: 0 }) : null;
+  const activoEsFutura = diaActivo ? diaActivo > FECHA_HOY : false;
+
+  return (
+    <div>
+      <div style={{ marginBottom: 2 }}>
+        <div style={{ fontSize: isMobile ? 14 : 14.5, fontWeight: 800, color: "#0E1328" }}>Ventas por día</div>
+        <div style={{ fontSize: 11, color: "#9CA3AF" }}>Importe en pesos</div>
+      </div>
+
+      <div style={{ minHeight: 20, margin: "10px 0 6px" }}>
+        {diaActivo ? (
+          <div style={{ fontSize: 13, fontWeight: 800, color: "#0E1328" }}>
+            {labelFechaLarga(diaActivo)} — {activoEsFutura ? "fecha futura" : infoActivo.monto > 0 ? "$" + formatoDinero(infoActivo.monto) + " vendido" : "sin ventas registradas"}
+          </div>
+        ) : (
+          <div style={{ fontSize: 12.5, color: "#9CA3AF" }}>Toca un día para ver su importe exacto</div>
+        )}
+      </div>
+
+      <div style={{ display: "flex", gap: 8 }}>
+        {/* Eje Y: montos, de mayor a menor, repartidos exactamente como las líneas de referencia */}
+        <div style={{ display: "flex", flexDirection: "column", justifyContent: "space-between", height: altura, flexShrink: 0, width: anchoColY, textAlign: "right" }}>
+          {ticksDesc.map((t, i) => (
+            <div key={i} style={{ fontSize: 9.5, color: "#9CA3AF", fontWeight: 600, lineHeight: 1 }}>{fmtEjeY(t, formatoDinero)}</div>
+          ))}
+        </div>
+
+        {/* Área de la gráfica: líneas de referencia (absolutas, % real) + barras */}
+        <div style={{ position: "relative", flex: 1, height: altura, minWidth: 0 }}>
+          {ticksDesc.map((t, i) => (
+            <div key={i} style={{ position: "absolute", left: 0, right: 0, bottom: (techo > 0 ? (t / techo) * 100 : 0) + "%", borderTop: "1px solid #EDEFF5" }} />
+          ))}
+          <div style={{ position: "absolute", left: 0, right: 0, top: 0, bottom: 0, display: "flex", alignItems: "flex-end", gap: muchos ? 2 : 6 }}>
+            {dias.map((f) => {
+              const info = datos[f] || { monto: 0, count: 0 };
+              const esFutura = f > FECHA_HOY;
+              const activo = f === diaActivo;
+              const hPct = techo > 0 ? Math.min(100, (info.monto / techo) * 100) : 0;
+              return (
+                <button key={f} type="button" onClick={() => !esFutura && onSelect(f)} disabled={esFutura}
+                  aria-pressed={activo}
+                  aria-label={labelFechaLarga(f) + ": " + (esFutura ? "fecha futura, todavía sin datos" : info.monto > 0 ? "$" + formatoDinero(info.monto) + " vendido" : "sin ventas registradas")}
+                  style={{ flex: 1, minWidth: 0, height: "100%", display: "flex", alignItems: "flex-end", justifyContent: "center", background: "none", border: 0, padding: 0, cursor: esFutura ? "default" : "pointer", opacity: esFutura ? 0.5 : 1 }}>
+                  {/* sin barra artificial en días sin venta: solo se renderiza si hay monto */}
+                  {info.monto > 0 && (
+                    <div style={{ width: "100%", maxWidth: muchos ? 14 : 28, height: Math.max(2, hPct) + "%", borderRadius: "3px 3px 0 0", background: esFutura ? "#E3E6EF" : activo ? "#3F4BD0" : "rgba(63,75,208,0.38)" }} />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
+      {/* Eje X: días, alineado bajo el área de la gráfica (mismo ancho que reservó el eje Y) */}
+      <div style={{ display: "flex", gap: muchos ? 2 : 6, marginLeft: anchoColY + 8, marginTop: 4 }}>
+        {dias.map((f, i) => {
+          const activo = f === diaActivo;
+          const mostrarEtiqueta = i === 0 || i === dias.length - 1 || activo || i % stepLabel === 0;
+          const d = parseFechaLocal(f);
+          return (
+            <div key={f} style={{ flex: 1, minWidth: 0, textAlign: "center" }}>
+              {mostrarEtiqueta && (
+                <div style={{ fontSize: 9, color: activo ? "#0E1328" : "#9CA3AF", fontWeight: activo ? 800 : 600, whiteSpace: "nowrap" }}>
+                  {d.getDate()}{dias.length <= 10 ? " " + MESES_CORTOS[d.getMonth()] : ""}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 // ── Gráfica compacta de eventos (mismo lenguaje visual, acento teal) ─────────
 
 function GraficaEventos({ eventos, eventosPorId, metsEventos, eventoActivo, onSelect, isMobile, formatoDinero }) {
@@ -327,6 +441,36 @@ function GraficaEventos({ eventos, eventosPorId, metsEventos, eventoActivo, onSe
 }
 
 // ── Desglose por producto/servicio ────────────────────────────────────────────
+// ── "Productos vendidos en el período" (Ver un período, SIEMPRE sobre el
+// rango completo — ver pedidosVendidosPeriodo/productosPeriodo arriba).
+// Responde "¿cuántas vendí de cada producto?": nunca suma unidades de
+// productos distintos en un total general (cada fila es independiente).
+// `filas` ya viene de obtenerProductosMasVendidos (CLEO.jsx) — agrupado por
+// catalogoId cuando existe, con descuentos/promos ya reconciliados.
+function ProductosVendidosPeriodo({ filas, lblRango, isMobile, onVerRegistro, formatoDinero }) {
+  return (
+    <div>
+      <div style={{ fontSize: 11, fontWeight: 800, color: "#4A5068", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2 }}>Productos vendidos en el período</div>
+      <div style={{ fontSize: 12, color: "#9CA3AF", marginBottom: 10 }}>{lblRango}</div>
+      {filas.length === 0 ? (
+        <div style={{ fontSize: 13, color: "#6E7489" }}>Sin ventas con desglose por producto en este período.</div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
+          {filas.map((p, i) => (
+            <button key={i} type="button" onClick={onVerRegistro} style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 10, padding: "9px 12px", background: "#F4F5FA", border: "1px solid #E3E6EF", borderRadius: 10, cursor: onVerRegistro ? "pointer" : "default", textAlign: "left", fontFamily: "inherit" }}>
+              <div style={{ minWidth: 0, flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 700, color: "#0E1328", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{p.nombre}</div>
+                <div style={{ fontSize: 11, color: "#6E7489", marginTop: 1 }}>{p.sinDesglose ? "—" : (p.unidades + " " + (p.unidades === 1 ? "unidad" : "unidades"))}</div>
+              </div>
+              <div style={{ fontSize: 14, fontWeight: 800, color: "#0E1328", flexShrink: 0 }}>{p.monto > 0 ? "$" + formatoDinero(p.monto) : "$0"}</div>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 // Un solo período/evento: lista simple ordenable. Dos (comparar 2 días o 2
 // eventos): tabla alineada con el mismo peso visual para ambos — nunca un
 // monto "principal" y el otro como nota secundaria. "Sin ventas" cuando el
@@ -414,7 +558,11 @@ function DesgloseProductos({ met, metComp, lblMet, lblComp, formatoDinero, TXT, 
       )}
       <div style={{ display: "flex", flexDirection: "column", gap: 8, marginTop: 10 }}>
         {filas.slice(0, 12).map((p, i) => {
-          const barA = Math.max(3, Math.round((p.mA / maxTotal) * 120));
+          // % del ANCHO de la barra en pesos del contenedor (relativo al
+          // producto con más venta, maxTotal) — antes se calculaba en un
+          // pixelaje fijo (120px) sobre un contenedor de ancho variable, así
+          // que el producto top casi nunca llegaba a verse 100% lleno.
+          const barA = Math.max(2, (p.mA / maxTotal) * 100);
           const pct = porcentaje(p.mA, met.montoVendido);
           return (
             <div key={i} style={{ background: "#F4F5FA", borderRadius: 12, padding: "10px 14px", border: "1px solid #E3E6EF" }}>
@@ -429,7 +577,7 @@ function DesgloseProductos({ met, metComp, lblMet, lblComp, formatoDinero, TXT, 
                 </div>
               </div>
               <div style={{ height: 6, background: "#E3E6EF", borderRadius: 3 }}>
-                <div style={{ width: barA + "px", maxWidth: "100%", height: "100%", background: "#3F4BD0", borderRadius: 3 }} />
+                <div style={{ width: barA + "%", height: "100%", background: "#3F4BD0", borderRadius: 3 }} />
               </div>
             </div>
           );
@@ -1067,6 +1215,7 @@ export default function ResumenAnalyticsProd({
   periodo, setPeriodo,
   formatoDinero, parseFechaLocal, fmtFechaLocal, enRangoFechas,
   obtenerItemsPedido, calcularCostoUnitario, tienePrecioReal, saldoPendienteDe, obtenerReversionIngresoPedido,
+  obtenerProductosMasVendidos,
   setVista,
   setFiltroPedidoPeriodo, setFiltroPedidoSaldo,
   setModalReporteComercial, setFormReporteComercial, rangoReporteComercialPorDefecto, setErrorReporteComercial,
@@ -1134,6 +1283,27 @@ export default function ResumenAnalyticsProd({
   const diasPeriodo = useMemo(() =>
     generarDiasEnRango(rangoPeriodo.desde, rangoPeriodo.hasta, fmtFechaLocal, parseFechaLocal),
     [rangoPeriodo.desde, rangoPeriodo.hasta]
+  );
+  // "Productos vendidos en el período" — SIEMPRE sobre el rango completo
+  // (semana/mes/rango), nunca sobre el día tocado en la gráfica. Mismo
+  // conjunto de pedidos que ya usa "Vendido en el período" arriba (no
+  // cancelados + fecha en rango, con el mismo criterio de fecha que
+  // calcularMetricasRango: p.fecha o, si falta, los primeros 10
+  // caracteres de p.fechaCreado), agregado con obtenerProductosMasVendidos
+  // — la misma función ya usada en Reporte Comercial, que agrupa por
+  // catalogoId cuando existe (nunca mezcla SKU distintos con el mismo
+  // nombre) y reconcilia descuentos/promos vía separarMontoConfiableDePedido
+  // antes de repartir el monto entre productos.
+  const pedidosVendidosPeriodo = useMemo(() =>
+    pedidos.filter(p => {
+      const f = p.fecha || (p.fechaCreado || "").slice(0, 10);
+      return enRangoFechas(f, rangoPeriodo.desde, rangoPeriodo.hasta) && p.estadoPedido !== "cancelado";
+    }),
+    [rangoPeriodo.desde, rangoPeriodo.hasta, pedidos]
+  );
+  const productosPeriodo = useMemo(() =>
+    (esProductos && obtenerProductosMasVendidos) ? obtenerProductosMasVendidos(pedidosVendidosPeriodo) : [],
+    [pedidosVendidosPeriodo, esProductos]
   );
   // Sin selección válida → sin detalle (no se abre automáticamente el de un
   // día vacío). Solo se abre cuando el usuario toca una barra.
@@ -1491,11 +1661,17 @@ export default function ResumenAnalyticsProd({
               </div>
 
               <div style={{ marginTop: 14 }}>
-                <GraficaDias dias={diasPeriodo} datos={metPeriodo.porDia} diaActivo={diaMostradoPeriodo} onSelect={setDiaActivoPeriodo} isMobile={isMobile} formatoDinero={formatoDinero} parseFechaLocal={parseFechaLocal} FECHA_HOY={FECHA_HOY} />
+                <GraficaVentasPeriodo dias={diasPeriodo} datos={metPeriodo.porDia} diaActivo={diaMostradoPeriodo} onSelect={setDiaActivoPeriodo} isMobile={isMobile} formatoDinero={formatoDinero} parseFechaLocal={parseFechaLocal} FECHA_HOY={FECHA_HOY} />
               </div>
 
+              {esProductos && (
+                <div style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid #EDEFF5" }}>
+                  <ProductosVendidosPeriodo filas={productosPeriodo} lblRango={labelRango(rangoPeriodo.desde, rangoPeriodo.hasta)} isMobile={isMobile} onVerRegistro={verRegistros} formatoDinero={formatoDinero} />
+                </div>
+              )}
+
               {diaMostradoPeriodo && metDiaPeriodo && (
-                <div style={{ marginTop: 18 }}>
+                <div style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid #EDEFF5" }}>
                   <div style={{ fontSize: 11, fontWeight: 800, color: "#4A5068", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 10 }}>Detalle del {labelFecha(diaMostradoPeriodo)}</div>
                   <DetalleDia fecha={diaMostradoPeriodo} met={metDiaPeriodo} isMobile={isMobile} formatoDinero={formatoDinero} TXT={TXT} onVerRegistro={() => verRegistrosDeFecha(diaMostradoPeriodo)} />
                 </div>

@@ -17992,6 +17992,7 @@ export default function CLEO(props){
         periodo:periodo,setPeriodo:setPeriodo,
         formatoDinero:formatoDinero,parseFechaLocal:parseFechaLocal,fmtFechaLocal:fmtFechaLocal,enRangoFechas:enRangoFechas,
         obtenerItemsPedido:obtenerItemsPedido,calcularCostoUnitario:calcularCostoUnitario,
+        obtenerProductosMasVendidos:obtenerProductosMasVendidos,
         tienePrecioReal:tienePrecioReal,saldoPendienteDe:saldoPendienteDe,obtenerReversionIngresoPedido:obtenerReversionIngresoPedido,
         setVista:setVista,
         setFiltroPedido:setFiltroPedido,setFiltroPedidoPeriodo:setFiltroPedidoPeriodo,setFiltroPedidoSaldo:setFiltroPedidoSaldo,
