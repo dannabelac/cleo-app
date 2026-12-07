@@ -534,17 +534,25 @@ function DocumentoCotizacion({ datos }) {
           </View>
         ) : null}
 
-        {datos.descuentoMonto > 0 ? (
+        {(datos.descuentoMonto > 0 || datos.ivaMonto > 0) ? (
           <View style={s.totalsBlock}>
             <View wrap={false}>
               <View style={s.totalLine}>
                 <Text>Subtotal</Text>
                 <Text>{formatearMonto(datos.subtotal)} MXN</Text>
               </View>
-              <View style={[s.totalLine, s.totalLineDiscount]}>
-                <Text>Descuento especial ({datos.descuentoTexto})</Text>
-                <Text>- {formatearMonto(datos.descuentoMonto)} MXN</Text>
-              </View>
+              {datos.descuentoMonto > 0 ? (
+                <View style={[s.totalLine, s.totalLineDiscount]}>
+                  <Text>Descuento especial ({datos.descuentoTexto})</Text>
+                  <Text>- {formatearMonto(datos.descuentoMonto)} MXN</Text>
+                </View>
+              ) : null}
+              {datos.ivaMonto > 0 ? (
+                <View style={s.totalLine}>
+                  <Text>IVA ({datos.ivaTasaTexto}%)</Text>
+                  <Text>{formatearMonto(datos.ivaMonto)} MXN</Text>
+                </View>
+              ) : null}
             </View>
           </View>
         ) : null}
@@ -624,14 +632,25 @@ export async function crearCotizacionPDF(cot, cliente, perfil) {
       descuentoTexto = "OFF";
     }
   }
+  var baseGravablePDF = numeroSeguro(Math.max(0, subtotalItems - descuentoMonto));
+  // ivaMonto: misma fórmula que calcularTotalesCotizacion() en CLEO.jsx
+  // (IVA sobre la base YA con descuento, nunca sobre el subtotal bruto).
+  // Se deriva aquí igual que descuentoMonto, nunca se confía en un
+  // cot.montoIva ya guardado si no viene (mismo criterio que el resto de
+  // este archivo: "no confíes en un total escrito, calcúlalo siempre aquí").
+  var ivaMonto = 0;
+  if (cot.aplicaIva && numeroSeguro(cot.tasaIva) > 0) {
+    ivaMonto = numeroSeguro((baseGravablePDF * numeroSeguro(cot.tasaIva)) / 100);
+  }
+  var ivaTasaTexto = textoPlanoSeguro(cot.tasaIva, 10);
   // total: se respeta cot.monto cuando viene capturado (cotizaciones
   // guardadas normalmente lo traen, ya calculado con la misma fórmula) ,
   // pero cuando NO viene (p. ej. el botón de PDF en Pedidos arma una
   // cotización "al vuelo" a partir de los items del pedido, sin pasar por
   // guardarCot) se deriva aquí con la misma fórmula única que
-  // calcularTotalesCotizacion() en CLEO.jsx (subtotal - descuento) , así
-  // nunca vuelve a salir "$0.00" habiendo items con precio real.
-  var total = cot.monto != null ? numeroSeguro(cot.monto) : numeroSeguro(Math.max(0, subtotalItems - descuentoMonto));
+  // calcularTotalesCotizacion() en CLEO.jsx (subtotal - descuento + IVA) ,
+  // así nunca vuelve a salir "$0.00" habiendo items con precio real.
+  var total = cot.monto != null ? numeroSeguro(cot.monto) : numeroSeguro(baseGravablePDF + ivaMonto);
 
   var nombreCliente = textoPlanoSeguro(cliente.nombre, 200) || "--";
   var iniciales =
@@ -681,6 +700,8 @@ export async function crearCotizacionPDF(cot, cliente, perfil) {
     subtotal: subtotalItems,
     descuentoMonto: descuentoMonto,
     descuentoTexto: descuentoTexto,
+    ivaMonto: ivaMonto,
+    ivaTasaTexto: ivaTasaTexto,
     // saldoLabel/saldo: SIEMPRE el total original cotizado (fijo), nunca se
     // le resta ningún pago , ver comentario junto a crearCotizacionPDF.
     saldoLabel: "Total",

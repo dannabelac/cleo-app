@@ -1291,6 +1291,26 @@ export default function ResumenAnalyticsProd({
     calcularMetricasRango(rangoPeriodo.desde, rangoPeriodo.hasta, pedidos, ventas, obtenerItemsPedido, enRangoFechas),
     [rangoPeriodo.desde, rangoPeriodo.hasta, pedidos, ventas]
   );
+  // "Venta sin IVA" = "Total vendido" (metPeriodo.montoVendido, sin tocar —
+  // mismo cálculo de siempre) menos el IVA de las operaciones del período
+  // que lo tengan. Mismo criterio de inclusión de fecha/cancelado que ya
+  // usa calcularMetricasRango, para que ambas cifras reconcilien siempre
+  // entre sí (Total vendido − IVA del período === Venta sin IVA).
+  const ivaPeriodo = useMemo(() => {
+    let s = 0;
+    pedidos.forEach(p => {
+      const f = p.fecha || (p.fechaCreado || "").slice(0, 10);
+      if (enRangoFechas(f, rangoPeriodo.desde, rangoPeriodo.hasta) && p.estadoPedido !== "cancelado" && p.aplicaIva) {
+        s += Number(p.montoIva || 0);
+      }
+    });
+    ventas.forEach(v => {
+      if (enRangoFechas(v.fecha, rangoPeriodo.desde, rangoPeriodo.hasta) && v.aplicaIva) {
+        s += Number(v.montoIva || 0);
+      }
+    });
+    return s;
+  }, [rangoPeriodo.desde, rangoPeriodo.hasta, pedidos, ventas]);
   const diasPeriodo = useMemo(() =>
     generarDiasEnRango(rangoPeriodo.desde, rangoPeriodo.hasta, fmtFechaLocal, parseFechaLocal),
     [rangoPeriodo.desde, rangoPeriodo.hasta]
@@ -1706,8 +1726,14 @@ export default function ResumenAnalyticsProd({
               </div>
 
               <div style={{ marginTop: 14, marginBottom: 4 }}>
-                <span style={{ fontSize: 13, color: "#4A5068" }}>Vendido en el período: </span>
+                <span style={{ fontSize: 13, color: "#4A5068" }}>Total vendido{ivaPeriodo > 0 ? " (incluye IVA cuando aplica)" : ""}: </span>
                 <span style={{ fontSize: 15, fontWeight: 800, color: "#0E1328" }}>{metPeriodo.montoVendido > 0 ? "$" + formatoDinero(metPeriodo.montoVendido) : "$0"}</span>
+                {ivaPeriodo > 0 && (
+                  <div style={{ marginTop: 2 }}>
+                    <span style={{ fontSize: 12, color: "#9CA3AF" }}>Venta sin IVA: </span>
+                    <span style={{ fontSize: 12, color: "#9CA3AF", fontWeight: 700 }}>${formatoDinero(Math.max(0, metPeriodo.montoVendido - ivaPeriodo))}</span>
+                  </div>
+                )}
               </div>
 
               <div style={{ marginTop: 14 }}>
