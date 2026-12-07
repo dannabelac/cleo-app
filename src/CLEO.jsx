@@ -3109,7 +3109,15 @@ function obtenerProductosMasVendidos(pedidosYaFiltrados){
   var orden=[];
   var sinDesgloseTotal=0;
   (pedidosYaFiltrados||[]).forEach(function(ped){
-    var resultado=separarMontoConfiableDePedido(obtenerItemsPedido(ped),ped.total);
+    // Reconciliar contra la base SIN IVA, nunca contra ped.total si ya
+    // incluye impuesto , igual que se corrigió en obtenerItemsInteres()
+    // para Oportunidades: si se reconciliara contra el total con IVA, cada
+    // producto quedaría "inflado" proporcionalmente por el IVA (como si
+    // fuera parte del precio del producto), y la suma de esta tabla ya no
+    // reconciliaría con "Venta sin IVA" sino con "Total vendido" , el IVA
+    // vive a nivel documento, nunca a nivel producto.
+    var totalSinIvaPed=ped.aplicaIva?redondearDinero(Number(ped.total||0)-Number(ped.montoIva||0)):Number(ped.total||0);
+    var resultado=separarMontoConfiableDePedido(obtenerItemsPedido(ped),totalSinIvaPed);
     sinDesgloseTotal=redondearDinero(sinDesgloseTotal+(Number(resultado.sinDesglose)||0));
     resultado.items.forEach(function(it){
       if(!it.nombre&&!it.cantidad&&!it.total) return;
@@ -5804,7 +5812,7 @@ export default function CLEO(props){
   var sFormCerre=useState(formCerreVacio); var formCerre=sFormCerre[0]; var setFormCerre=sFormCerre[1];
   // Flujo independiente "Cerré una venta" para PRODUCTOS
   var sModalCerreP=useState(false); var modalCerreP=sModalCerreP[0]; var setModalCerreP=sModalCerreP[1];
-  var formCerrePVacio={busqueda:"",clienteId:null,mostrarForm:false,items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],tipoPago:"completo",anticipo:"",yaEntregado:null,origenVentaP:null,metodoPago:"efectivo",promoVenta:"",promoVentaOtra:""};
+  var formCerrePVacio={busqueda:"",clienteId:null,mostrarForm:false,items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],tipoPago:"completo",anticipo:"",yaEntregado:null,origenVentaP:null,metodoPago:"efectivo",promoVenta:"",promoVentaOtra:"",aplicaIva:false,tasaIva:"16"};
   var sFormCerreP=useState(formCerrePVacio); var formCerreP=sFormCerreP[0]; var setFormCerreP=sFormCerreP[1];
   var sMostrarCatCerreP=useState(false); var mostrarCatCerreP=sMostrarCatCerreP[0]; var setMostrarCatCerreP=sMostrarCatCerreP[1];
   var sCerrePExito=useState(false); var cerrePExito=sCerrePExito[0]; var setCerrePExito=sCerrePExito[1];
@@ -5842,6 +5850,16 @@ export default function CLEO(props){
     var _promoV=(extraCampos||{}).promoVenta||"";
     var _factorPago=_promoV==="3×2"?2:1;
     var totalItems=redondearDinero(items.reduce(function(s,it){ return s+it.total; },0)*_factorPago);
+    // IVA (opcional): extraCampos puede traer aplicaIva/tasaIva como
+    // INSTRUCCIÓN cruda (ej. desde guardarCerreP, al conservar la elección
+    // ya hecha en una oportunidad) , se calcula siempre aquí mismo, nunca
+    // se confía en un total/montoIva ya armado por quien llama , así este
+    // es el ÚNICO lugar que decide el total real de un pedido creado por
+    // esta función, sin importar desde qué flujo se invoque.
+    var _aplicaIvaCV=!!(extraCampos||{}).aplicaIva;
+    var _tasaIvaCV=_aplicaIvaCV?redondearDinero(interpretarImporte((extraCampos||{}).tasaIva)||0):0;
+    var _montoIvaCV=_tasaIvaCV>0?redondearDinero(totalItems*_tasaIvaCV/100):0;
+    var totalFinalCV=redondearDinero(totalItems+_montoIvaCV);
     var itemsConInv=yaEntregado?items:calcularInvItemsParaNuevoPedido(items,_promoV);
     var nuevoPedBase=Object.assign({
       id:"ped_"+Date.now(),clienteId:clienteId,
@@ -5852,17 +5870,23 @@ export default function CLEO(props){
       // confirmado" y para todo pago de este pedido, así que si más tarde se
       // edita (cambian items/total, ver el sync de guardarCot con un pedido
       // vinculado), esos eventos ya mostrados no se reescriben solos.
-      itemsConfirmacion:items,montoConfirmacion:totalItems,
-      cantidad:items.reduce(function(s,it){ return s+it.cantidad; },0),total:totalItems,
+      itemsConfirmacion:items,montoConfirmacion:totalFinalCV,
+      cantidad:items.reduce(function(s,it){ return s+it.cantidad; },0),
       estadoPedido:yaEntregado?"entregado":"preparando",
       origenVenta:origenVenta||"registro_manual",
       notas:"",fecha:FECHA_HOY,fechaCreado:new Date().toISOString(),
       fechaEntrega:yaEntregado?FECHA_HOY:""
-    },extraCampos||{});
+    },extraCampos||{},{
+      // Estos 4 SIEMPRE ganan sobre cualquier valor crudo que extraCampos
+      // haya traído (que era solo la instrucción de entrada, no el
+      // resultado) , nunca al revés.
+      subtotal:totalItems,total:totalFinalCV,
+      aplicaIva:_montoIvaCV>0,tasaIva:_montoIvaCV>0?_tasaIvaCV:0,montoIva:_montoIvaCV
+    });
     var _met=metodoPago||"efectivo";
     var resultado;
     if(tipoPago==="completo"){
-      resultado=registrarPago("pedido",nuevoPedBase.id,totalItems,FECHA_HOY,"Pago completo",nuevoPedBase,_met);
+      resultado=registrarPago("pedido",nuevoPedBase.id,totalFinalCV,FECHA_HOY,"Pago completo",nuevoPedBase,_met);
       if(!resultado.ok) return resultado;
     } else if(tipoPago==="anticipo"&&anticipo){
       resultado=registrarPago("pedido",nuevoPedBase.id,anticipo,FECHA_HOY,"Anticipo",nuevoPedBase,_met);
@@ -6592,7 +6616,18 @@ export default function CLEO(props){
     // es válido, no se toca al cliente ni se muestra éxito.
     var promoVentaCV=(function(){ var pv=fc.promoVenta||""; return pv==="otra"?(fc.promoVentaOtra||"").trim():pv; })();
     guardarPromoRapida(promoVentaCV);
-    var resultadoPedido=crearPedidoDesdeVenta(clienteId,itemsFinalCV,fc.tipoPago,fc.anticipo,fc.origenVentaP||"registro_manual",fc.yaEntregado===true,fc.metodoPago||"efectivo",promoVentaCV?{promoVenta:promoVentaCV}:null);
+    // IVA: el formulario trae su propio interruptor "Agregar IVA" (fc.aplicaIva/
+    // fc.tasaIva) , precargado heredando cliente.aplicaIvaInteres/tasaIvaInteres
+    // cuando la venta viene de convertir una oportunidad que ya lo tenía
+    // activado, pero editable para CUALQUIER venta (con o sin oportunidad de
+    // origen). Nunca se vuelve a calcular aparte de lo que diga el toggle, para
+    // no duplicarlo.
+    var extraCamposCV=Object.assign(
+      {},
+      promoVentaCV?{promoVenta:promoVentaCV}:{},
+      fc.aplicaIva?{aplicaIva:true,tasaIva:fc.tasaIva}:{}
+    );
+    var resultadoPedido=crearPedidoDesdeVenta(clienteId,itemsFinalCV,fc.tipoPago,fc.anticipo,fc.origenVentaP||"registro_manual",fc.yaEntregado===true,fc.metodoPago||"efectivo",Object.keys(extraCamposCV).length>0?extraCamposCV:null);
     if(!resultadoPedido.ok){ alert(resultadoPedido.error); return; }
     // Protección temporal de la oportunidad activa (beta): fc.origenVentaP
     // ya viene decidido por la pregunta "¿Este pedido corresponde a esta
@@ -16260,6 +16295,21 @@ export default function CLEO(props){
           }));
           var prodNombreNorm=(function(){ var px=productosCat.find(function(x){ return x.id===prodId; }); return px?(px.nombre||"").trim().toLowerCase():""; })();
           setPedidos(function(pedidosActuales){
+            // LÍMITE CONOCIDO (documentado, no corregido a propósito): stockRest
+            // arranca en nuevoStock completo , NO resta lo que ya estaba
+            // apartado en pedidos que esta misma pasada va a saltarse (ver
+            // "if(itBase.invApartado>0) return itBase" abajo). Si se corrige
+            // el total a un valor MENOR que la demanda total (ya apartado +
+            // pendiente de otros pedidos), un pedido pendiente que se procese
+            // después en este mismo bucle puede marcarse "completo"
+            // (invPendiente:0) aunque, sumado a lo ya apartado de otros
+            // pedidos, exceda el stock real. La UI ya avisa "Te faltan X para
+            // completar tus pedidos" ANTES de guardar (ver stockBajo en el
+            // formulario), pero no bloquea el guardado ni corrige la
+            // sobre-asignación resultante. No se agrega ningún bloqueo nuevo
+            // aquí a propósito — nunca se le prohíbe a la persona guardar un
+            // conteo real que hizo con sus manos, aunque sea menor al
+            // esperado.
             var stockRest=nuevoStock;
             function itemMatchProd(it){ return it.catalogoId===prodId||(it.catalogoId==null&&prodNombreNorm.length>0&&(it.nombre||"").trim().toLowerCase()===prodNombreNorm); }
             var upd=(pedidosActuales||[]).map(function(pd){
@@ -19843,8 +19893,8 @@ export default function CLEO(props){
                 // persona capture para esta compra distinta. origenVentaP
                 // se mantiene "registro_manual" , es lo que guardarCerreP
                 // usa para NO convertir la oportunidad activa.
-                e("button",{style:Object.assign({},st.btn,{flex:1}),onClick:function(){ setFormCerreP(Object.assign({},fc,{mostrarForm:true,items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],clienteId:opoPendienteCliente.id,origenVentaP:"registro_manual"})); }},"No, es una compra diferente"),
-                e("button",{style:Object.assign({},st.btnP,{flex:1}),onClick:function(){ setFormCerreP(Object.assign({},fc,{mostrarForm:true,items:itemsOpoCV,clienteId:opoPendienteCliente.id,origenVentaP:"oportunidad"})); }},"Sí, corresponde")
+                e("button",{style:Object.assign({},st.btn,{flex:1}),onClick:function(){ setFormCerreP(Object.assign({},fc,{mostrarForm:true,items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],clienteId:opoPendienteCliente.id,origenVentaP:"registro_manual",aplicaIva:false,tasaIva:"16"})); }},"No, es una compra diferente"),
+                e("button",{style:Object.assign({},st.btnP,{flex:1}),onClick:function(){ setFormCerreP(Object.assign({},fc,{mostrarForm:true,items:itemsOpoCV,clienteId:opoPendienteCliente.id,origenVentaP:"oportunidad",aplicaIva:!!opoPendienteCliente.aplicaIvaInteres,tasaIva:opoPendienteCliente.tasaIvaInteres?String(opoPendienteCliente.tasaIvaInteres):"16"})); }},"Sí, corresponde")
               )
             );
           })(),
@@ -19882,6 +19932,23 @@ export default function CLEO(props){
                 fc.promoVenta==="otra"&&e("input",{value:fc.promoVentaOtra||"",onChange:function(ev){ setFormCerreP(Object.assign({},fc,{promoVentaOtra:ev.target.value})); },placeholder:"ej. 2da unidad mitad de precio",style:Object.assign({},st.inp,{marginBottom:0,fontSize:13})})
               );
             })(),
+            // IVA (opcional): se precarga heredado cuando la venta viene de
+            // convertir una oportunidad con IVA ya activado ahí, pero queda
+            // editable aquí también , antes solo se heredaba, nunca se podía
+            // activar manualmente para una venta sin oportunidad de origen.
+            e("div",{style:{marginBottom:16}},
+              e("label",{style:{fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:8,cursor:"pointer"}},
+                e("input",{type:"checkbox",checked:!!fc.aplicaIva,onChange:function(ev){ setFormCerreP(Object.assign({},fc,{aplicaIva:ev.target.checked,tasaIva:fc.tasaIva||"16"})); },style:{width:16,height:16,cursor:"pointer"}}),
+                "Agregar IVA ("+(fc.tasaIva||"16")+"%)"
+              ),
+              fc.aplicaIva&&(function(){
+                var _factorPrevCP=fc.promoVenta==="3×2"?2:1;
+                var _subtotalPrevCP=redondearDinero((fc.items||[]).reduce(function(s,it){ var c=Number(it.cantidad)||0; var pu=redondearDinero(interpretarImporte(it.precioUnitario)); return s+c*pu; },0)*_factorPrevCP);
+                var _tasaPrevCP=redondearDinero(interpretarImporte(fc.tasaIva)||0);
+                var _ivaPrevCP=_tasaPrevCP>0?redondearDinero(_subtotalPrevCP*_tasaPrevCP/100):0;
+                return e("div",{style:{fontSize:12,color:C.textMuted,marginTop:6}},"IVA: $"+formatoDinero(_ivaPrevCP)+" · Total: $"+formatoDinero(redondearDinero(_subtotalPrevCP+_ivaPrevCP)));
+              })()
+            ),
             e("div",{style:{marginBottom:22}},
               e("div",{style:{fontSize:11,fontWeight:700,color:C.textMuted,textTransform:"uppercase",letterSpacing:"0.7px",marginBottom:10}},"Cómo quedó el pago"),
               e("div",{style:{display:"flex",gap:8,flexWrap:"wrap"}},
@@ -20567,7 +20634,7 @@ export default function CLEO(props){
                   onMouseLeave:function(ev){ ev.currentTarget.style.borderColor="#E3E6EF"; ev.currentTarget.style.boxShadow="none"; },
                   onClick:function(){
                     cerrar();
-                    setFormCerreP({busqueda:cl.nombre,clienteId:cl.id,mostrarForm:true,items:itemsInteresCC,tipoPago:"completo",anticipo:"",yaEntregado:null,origenVentaP:"oportunidad"});
+                    setFormCerreP({busqueda:cl.nombre,clienteId:cl.id,mostrarForm:true,items:itemsInteresCC,tipoPago:"completo",anticipo:"",yaEntregado:null,origenVentaP:"oportunidad",metodoPago:"efectivo",promoVenta:"",promoVentaOtra:"",aplicaIva:!!cl.aplicaIvaInteres,tasaIva:cl.tasaIvaInteres?String(cl.tasaIvaInteres):"16"});
                     setModalCerreP(true);
                   }
                 },

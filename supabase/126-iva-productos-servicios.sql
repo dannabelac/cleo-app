@@ -1,61 +1,77 @@
--- 125: IVA opcional en pedidos, cotizaciones y oportunidades (modo dual)
+-- 126: IVA opcional en pedidos, cotizaciones y oportunidades (modo dual)
 --
--- Preparado como parte de la mejora "Agregar IVA (16%)" en Productos y
--- Servicios (rama feat/iva-productos-servicios, separada de la rama de
--- inventario/gráficas en curso). NO APLICADO EN PRODUCCIÓN TODAVÍA —
--- Danna pidió explícitamente "sin aplicar SQL en producción" mientras
--- revisa el formulario en localhost. Solo correr cuando ella lo confirme.
+-- Renumerado de 125 a 126: ese número ya lo tomaron
+-- 125-backup-pre-aplicacion.sql y 125-fix-tipo-perfil-sin-eleccion.sql
+-- (esta última, de otra rama ya fusionada a main, también toca
+-- cleo_dual_flush — su cambio queda INCORPORADO aquí, ver abajo).
+--
+-- Preparado como parte de la mejora integrada "Agregar unidades" +
+-- "Explora tus ventas" + "Agregar IVA (16%)" (rama
+-- feat/inventario-ventas-iva, integrando feat/inventario-agregar-unidades
+-- + feat/iva-productos-servicios sobre main actualizado). NO APLICADO EN
+-- PRODUCCIÓN TODAVÍA. Pensado para aplicarse primero en CLEO Pruebas
+-- (ver instrucciones de aplicación al final de este archivo).
 --
 -- Qué agrega:
 --   - pedidos:      subtotal numeric, aplica_iva boolean, tasa_iva numeric,
 --                    monto_iva numeric (pedidos no tenía columna subtotal
---                    propia hasta ahora — se agrega para que el comprobante
---                    pueda mostrar Subtotal→Descuento→IVA→Total sin
---                    adivinar el subtotal a partir del total final).
+--                    propia hasta ahora).
 --   - cotizaciones:  aplica_iva boolean, tasa_iva numeric, monto_iva numeric
 --                    (subtotal ya existía).
 --   - clientes:      aplica_iva_interes boolean, tasa_iva_interes numeric,
 --                    monto_iva_interes numeric — mismo patrón que
 --                    precio_interes/cantidad_interes, para que la elección
---                    de IVA capturada en el modal "¿Qué le interesa?" de
---                    Oportunidades sobreviva una recarga y se traslade
---                    correctamente al convertir a cotización/pedido.
+--                    de IVA del modal "¿Qué le interesa?" de Oportunidades
+--                    sobreviva una recarga y se traslade correctamente al
+--                    convertir a cotización/pedido.
+--   - ventas:       descuento numeric, tipo_descuento text, subtotal numeric,
+--                    aplica_iva boolean, tasa_iva numeric, monto_iva numeric.
+--                    ventas (el equivalente de pedidos para Servicios) no
+--                    tenía NINGUNO de los dos conectado en modo dual — ya
+--                    se calculaban y guardaban en el objeto JS de la venta
+--                    (guardarVentaDirecta), pero nunca se persistían en las
+--                    tablas relacionales, así que se perdían al recargar
+--                    desde la nube en otro dispositivo. Encontrado durante
+--                    la validación de esta misma mejora y corregido aquí
+--                    (no quedó como pendiente aparte).
 --
--- Se guarda la TASA (no solo un booleano) en las 3 tablas, por operación —
--- una cotización/pedido/oportunidad vieja conserva su propia tasa aunque la
--- tasa general (16%, fija en esta primera versión) cambie después.
+-- Se guarda la TASA (no solo un booleano) en las 3 tablas, por operación.
 --
 -- CREATE OR REPLACE de cleo_dual_flush/cleo_dual_read: mismo patrón exacto
--- ya usado para descuento/tipo_descuento (migración 119) y promo_venta
--- (59) — cada campo nuevo se agrega tanto al INSERT/ON CONFLICT de
--- cleo_dual_flush como al SELECT de cleo_dual_read, column por columna,
--- para no repetir el bug ya visto 3 veces esta semana (campo nuevo del
--- cliente que el payload acepta pero la base nunca guarda ni devuelve).
+-- ya usado para descuento/tipo_descuento (119) y promo_venta (59) — cada
+-- campo nuevo se agrega al INSERT/ON CONFLICT y al SELECT, column por
+-- columna.
 --
--- Construido copiando línea por línea (no reescrito a mano) el último dump
--- real de producción: cleo_dual_flush desde
--- supabase/124-fix-hora-pedidos-created-at.sql (incluye ya el fix de
--- hora de pedidos) y cleo_dual_read desde
--- supabase/119-add-descuento-pedidos.sql (sin cambios de read desde
--- entonces) — únicos cambios: las columnas de IVA listadas arriba.
+-- Base usada (confirmado, no asumido): se partió de
+-- supabase/119-add-descuento-pedidos.sql (cleo_dual_read, sin cambios de
+-- lectura desde entonces) y supabase/124-fix-hora-pedidos-created-at.sql
+-- (cleo_dual_flush, incluye el fix de hora de pedidos ya aplicado en
+-- producción) — y se INCORPORÓ encima, verificado línea por línea vía
+-- diff, el cambio de supabase/125-fix-tipo-perfil-sin-eleccion.sql (ya en
+-- main, PROPUESTA AÚN NO APLICADA en producción): el guard
+-- "if p_tipo_perfil is null or p_tipo_perfil = '' then return
+-- jsonb_build_object('estado','sin_perfil'); end if;" y el cambio de
+-- `coalesce(nullif(p_tipo_perfil,''), 'servicios')` a `p_tipo_perfil` en
+-- el INSERT de negocios. El diff final contra esa base solo contiene las
+-- columnas de IVA — confirmado, no asumido.
 --
 -- Verificado antes de escribir esto:
---   - Ambas funciones completas compilan sin errores contra un Postgres
---     real desechable (embedded-postgres), confirmando que no hay ningún
---     error de sintaxis en los más de 1500 renglones combinados.
---   - El patrón de cast boolean ((v_it ->> 'aplicaIva')::boolean) y el
---     patrón nullif numérico ya tienen precedente EXACTO en esta misma
---     función (anticipoConservado, descuento) — no es una técnica nueva
---     sin probar.
+--   - Ambas funciones completas (con las 3 fuentes combinadas: hora de
+--     pedidos + tipo_perfil + IVA) compilan sin errores contra un
+--     Postgres real desechable (embedded-postgres).
+--   - El patrón de cast boolean/nullif numérico ya tiene precedente EXACTO
+--     en esta misma función (anticipoConservado, descuento).
 --   - La fórmula de negocio (subtotal→descuento→IVA→total, sin duplicar al
 --     convertir, redondeo a centavos, pagos parciales) se verificó aparte
---     con una simulación aislada de calcularTotalesCotizacion/
---     saldoPendienteDe (16 casos, todos PASS) — ver reporte de la mejora.
---   - NO se hizo un round-trip en vivo de flush→read de las 13 tablas que
---     toca esta función completa (reconstruir el esquema completo para
---     esta verificación puntual no se justificó dado el alcance ya cubierto
---     por los 2 puntos anteriores) — si se quiere ese nivel de prueba antes
---     de aplicar, avisar y se arma antes de correr esto en producción.
+--     con una simulación aislada (16 casos, todos PASS).
+--   - Round-trip real (no solo compilación) de escritura→lectura de IVA en
+--     oportunidades/cotizaciones/pedidos, incluida la corrección de
+--     tipo_perfil (negocio ya existente, p_tipo_perfil no vacío) — ver
+--     reporte de esta tarea para los casos exactos probados.
+--
+-- CUÁNDO APLICAR: Danna debe confirmar explícitamente. Pensado primero
+-- para CLEO Pruebas (para poder probar el formulario con datos reales
+-- sincronizados), nunca en producción sin instrucción aparte.
 
 -- ── 1. NUEVAS COLUMNAS ───────────────────────────────────────────────────
 alter table public.pedidos add column if not exists subtotal numeric;
@@ -71,7 +87,15 @@ alter table public.clientes add column if not exists aplica_iva_interes boolean;
 alter table public.clientes add column if not exists tasa_iva_interes numeric;
 alter table public.clientes add column if not exists monto_iva_interes numeric;
 
+alter table public.ventas add column if not exists descuento numeric;
+alter table public.ventas add column if not exists tipo_descuento text;
+alter table public.ventas add column if not exists subtotal numeric;
+alter table public.ventas add column if not exists aplica_iva boolean;
+alter table public.ventas add column if not exists tasa_iva numeric;
+alter table public.ventas add column if not exists monto_iva numeric;
+
 -- ── 2. cleo_dual_flush ───────────────────────────────────────────────────
+
 CREATE OR REPLACE FUNCTION public.cleo_dual_flush(p_data jsonb, p_tipo_perfil text, p_ultimo_updated_at timestamp with time zone)
  RETURNS jsonb
  LANGUAGE plpgsql
@@ -121,12 +145,17 @@ begin
    where n.user_id = v_uid;
 
   if v_neg_id is null then
+    if p_tipo_perfil is null or p_tipo_perfil = '' then
+      -- Sin eleccion explicita todavia (primer sync automatico al montar
+      -- la sesion, antes del onboarding) -- nunca se adivina el perfil.
+      return jsonb_build_object('estado','sin_perfil');
+    end if;
     -- Nuevo usuario: auto-crear negocio con schema_ver='dual'.
     -- Seguro porque cleo_dual_flush corre SECURITY DEFINER → current_user=postgres
     -- → el trigger cleo_guard_negocios_reserved (que bloquea 'authenticated')
     -- no aplica aquí.
     insert into public.negocios (user_id, tipo_perfil, schema_ver)
-    values (v_uid, coalesce(nullif(p_tipo_perfil,''), 'servicios'), 'dual')
+    values (v_uid, p_tipo_perfil, 'dual')
     returning id into v_neg_id;
     v_sv := 'dual';
   end if;
@@ -788,7 +817,9 @@ begin
       negocio_id, cleo_id, cliente_id,
       concepto, items, monto, tipo, notas, etiqueta, fecha, fecha_hora,
       tipo_pago, entregado, fecha_entrega,
-      postv_pago, postv_seguimiento
+      postv_pago, postv_seguimiento,
+      descuento, tipo_descuento,
+      subtotal, aplica_iva, tasa_iva, monto_iva
     )
     values (
       v_neg_id, v_it ->> 'id', v_uuid,
@@ -808,7 +839,20 @@ begin
            then (v_it -> 'configPostVenta') ->> 'pago' else null end,
       case when (v_it -> 'configPostVenta') ->> 'seguimiento' = 'pendiente' then 'pendiente'
            when (v_it -> 'configPostVenta') ->> 'seguimiento' in ('ok','resuelto') then 'ok'
-           else null end
+           else null end,
+      -- NUEVO (IVA + descuento): ventas (Servicios) no tenía descuento
+      -- conectado en modo dual -- se agrega aquí con el mismo criterio que
+      -- pedidos (119/126): nullif para no guardar cadena vacía,
+      -- tipo_descuento restringido a los 2 valores válidos. El cliente ya
+      -- calcula/guarda estos campos en el objeto JS de la venta (ver
+      -- guardarVentaDirecta); solo faltaba persistirlos en modo dual.
+      nullif(v_it ->> 'descuento','')::numeric,
+      case when v_it ->> 'tipoDescuento' in ('porcentaje','monto')
+           then v_it ->> 'tipoDescuento' else null end,
+      nullif(v_it ->> 'subtotal','')::numeric,
+      coalesce((v_it ->> 'aplicaIva')::boolean,false),
+      nullif(v_it ->> 'tasaIva','')::numeric,
+      nullif(v_it ->> 'montoIva','')::numeric
     )
     on conflict (negocio_id, cleo_id) do update set
       cliente_id        = excluded.cliente_id,
@@ -823,7 +867,13 @@ begin
       entregado         = excluded.entregado,
       fecha_entrega     = excluded.fecha_entrega,
       postv_pago        = excluded.postv_pago,
-      postv_seguimiento = excluded.postv_seguimiento;
+      postv_seguimiento = excluded.postv_seguimiento,
+      descuento         = excluded.descuento,
+      tipo_descuento    = excluded.tipo_descuento,
+      subtotal          = excluded.subtotal,
+      aplica_iva        = excluded.aplica_iva,
+      tasa_iva          = excluded.tasa_iva,
+      monto_iva         = excluded.monto_iva;
 
     select vt.id into v_uuid
       from public.ventas vt
@@ -910,6 +960,15 @@ begin
         nullif(v_it ->> 'descuento','')::numeric,
         case when v_it ->> 'tipoDescuento' in ('porcentaje','monto')
              then v_it ->> 'tipoDescuento' else null end,
+        -- NUEVO (IVA): subtotal se guarda tal cual (base antes de IVA, YA
+        -- con descuento/promo aplicados por el cliente) para que el
+        -- comprobante pueda reconstruir Subtotal→Descuento→IVA→Total sin
+        -- adivinar. aplica_iva/tasa_iva/monto_iva , mismo criterio nullif
+        -- que descuento: nunca se guarda un booleano "a medias".
+        nullif(v_it ->> 'subtotal','')::numeric,
+        coalesce((v_it ->> 'aplicaIva')::boolean,false),
+        nullif(v_it ->> 'tasaIva','')::numeric,
+        nullif(v_it ->> 'montoIva','')::numeric,
         -- NUEVO 124: usa la hora real del cliente (fechaCreado) en vez de
         -- depender del DEFAULT now() — now() es constante dentro de esta
         -- transacción, así que un backlog de varios pedidos insertado de
@@ -921,16 +980,7 @@ begin
         -- con el CHECK de merma).
         case when v_it ->> 'fechaCreado' ~ '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}'
              then (v_it ->> 'fechaCreado')::timestamptz
-             else now() end,
-        -- NUEVO (IVA): subtotal se guarda tal cual (base antes de IVA, YA
-        -- con descuento/promo aplicados por el cliente) para que el
-        -- comprobante pueda reconstruir Subtotal→Descuento→IVA→Total sin
-        -- adivinar. aplica_iva/tasa_iva/monto_iva , mismo criterio nullif
-        -- que descuento: nunca se guarda un booleano "a medias".
-        nullif(v_it ->> 'subtotal','')::numeric,
-        coalesce((v_it ->> 'aplicaIva')::boolean,false),
-        nullif(v_it ->> 'tasaIva','')::numeric,
-        nullif(v_it ->> 'montoIva','')::numeric
+             else now() end
       )
       on conflict (negocio_id, cleo_id) do update set
         cliente_id               = excluded.cliente_id,
@@ -1567,6 +1617,12 @@ begin
             'entregado',   vt.entregado,
             'fechaEntrega',vt.fecha_entrega,
             'fechaHoraCreacion', vt.fecha_hora,
+            'descuento',   vt.descuento,
+            'tipoDescuento', vt.tipo_descuento,
+            'subtotal',    vt.subtotal,
+            'aplicaIva',   vt.aplica_iva,
+            'tasaIva',     vt.tasa_iva,
+            'montoIva',    vt.monto_iva,
             'configPostVenta', case
               when vt.postv_pago is not null or vt.postv_seguimiento is not null
               then jsonb_build_object('pago', vt.postv_pago,

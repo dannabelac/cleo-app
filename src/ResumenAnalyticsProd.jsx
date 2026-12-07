@@ -1370,7 +1370,11 @@ export default function ResumenAnalyticsProd({
           acumular(nombre, Number(item.cantidad || 1), monto, true);
         });
       } else if (v.concepto) {
-        acumular(v.concepto, 0, Number(v.monto || 0), false);
+        // Igual que con pedidos: si esta venta sin desglose de items tiene
+        // IVA, se reporta sin el impuesto (el IVA es del documento, no del
+        // concepto vendido) , mismo criterio que obtenerProductosMasVendidos.
+        const montoSinIva = v.aplicaIva ? Number(v.monto || 0) - Number(v.montoIva || 0) : Number(v.monto || 0);
+        acumular(v.concepto, 0, montoSinIva, false);
       }
     });
     return orden.map(k => grupos[k]).sort((a, b) => b.monto - a.monto);
