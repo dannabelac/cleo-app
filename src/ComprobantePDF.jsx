@@ -407,6 +407,27 @@ function DocumentoFinanciero({ datos }) {
           })}
         </View>
 
+        {(datos.descuentoMonto > 0 || datos.ivaMonto > 0) ? (
+          <View wrap={false}>
+            <View style={s.totalLine}>
+              <Text>Subtotal</Text>
+              <Text>{formatearMonto(datos.subtotal)} MXN</Text>
+            </View>
+            {datos.descuentoMonto > 0 ? (
+              <View style={s.totalLine}>
+                <Text>Descuento especial ({datos.descuentoTexto})</Text>
+                <Text>- {formatearMonto(datos.descuentoMonto)} MXN</Text>
+              </View>
+            ) : null}
+            {datos.ivaMonto > 0 ? (
+              <View style={s.totalLine}>
+                <Text>IVA ({datos.ivaTasaTexto}%)</Text>
+                <Text>{formatearMonto(datos.ivaMonto)} MXN</Text>
+              </View>
+            ) : null}
+          </View>
+        ) : null}
+
         <View style={s.totalLine} wrap={false}>
           <Text>Total acordado</Text>
           <Text style={s.totalLineAccentVal}>{formatearMonto(datos.monto)} MXN</Text>
@@ -518,7 +539,7 @@ function DocumentoFinanciero({ datos }) {
 // dimensiones reales ANTES de construir `datos` (misma secuencia que
 // crearCotizacionPDF en CotizacionPDF.jsx) , así calcularEstiloLogoPDF
 // siempre calcula sobre la marca real, nunca sobre el lienzo con padding.
-async function construirDatosBase(tipoLabel, folio, itemsPDF, monto, pagosLimpios, saldo, cliente, perfil, fecha, mostrarMensajeSinPagos) {
+async function construirDatosBase(tipoLabel, folio, itemsPDF, monto, pagosLimpios, saldo, cliente, perfil, fecha, mostrarMensajeSinPagos, desglose) {
   cliente = cliente || {};
   perfil = perfil || {};
 
@@ -564,6 +585,11 @@ async function construirDatosBase(tipoLabel, folio, itemsPDF, monto, pagosLimpio
     iniciales: iniciales,
     items: itemsPDF && itemsPDF.length > 0 ? itemsPDF : [{ nombre: "", cantidad: 1, precioUnitario: 0, total: 0 }],
     monto: numeroSeguro(monto),
+    subtotal: desglose ? desglose.subtotal : numeroSeguro(monto),
+    descuentoMonto: desglose ? desglose.descuentoMonto : 0,
+    descuentoTexto: desglose ? desglose.descuentoTexto : "",
+    ivaMonto: desglose ? desglose.ivaMonto : 0,
+    ivaTasaTexto: desglose ? desglose.ivaTasaTexto : "",
     pagos: pagosLimpios,
     mostrarMensajeSinPagos: !!mostrarMensajeSinPagos,
     saldoLabel: saldo <= 0 ? "Pagado completamente" : "Saldo pendiente",
@@ -616,6 +642,28 @@ export async function crearDocumentoFinancieroPDF(opciones) {
   var perfil = opciones.perfil || {};
   var fechaHoy = opciones.fechaHoy;
 
+  // Desglose Subtotal/Descuento/IVA , mismo criterio que CotizacionPDF.jsx:
+  // se deriva aquí (nunca se confía en un total ya mezclado), usando el
+  // monto final (cot.monto) como ancla para no duplicar redondeos. Si no
+  // hay descuento ni IVA, subtotalBase===cot.monto y el bloque de totales
+  // simplemente no se muestra (ver totalsBlock en el JSX).
+  var montoFinalDoc = numeroSeguro(cot.monto);
+  var descuentoMontoDoc = 0;
+  var descuentoTextoDoc = "";
+  var subtotalBaseDoc = numeroSeguro(cot.subtotal) > 0 ? numeroSeguro(cot.subtotal) : montoFinalDoc;
+  if (numeroSeguro(cot.descuento) > 0 && numeroSeguro(cot.subtotal) > 0) {
+    if (cot.tipoDescuento === "porcentaje") {
+      descuentoMontoDoc = numeroSeguro((subtotalBaseDoc * numeroSeguro(cot.descuento)) / 100);
+      descuentoTextoDoc = textoPlanoSeguro(cot.descuento, 10) + "% OFF";
+    } else {
+      descuentoMontoDoc = numeroSeguro(cot.descuento);
+      descuentoTextoDoc = "OFF";
+    }
+  }
+  var ivaMontoDoc = cot.aplicaIva ? numeroSeguro(cot.montoIva) : 0;
+  var ivaTasaTextoDoc = textoPlanoSeguro(cot.tasaIva, 10);
+  var desgloseDoc = { subtotal: subtotalBaseDoc, descuentoMonto: descuentoMontoDoc, descuentoTexto: descuentoTextoDoc, ivaMonto: ivaMontoDoc, ivaTasaTexto: ivaTasaTextoDoc };
+
   if (tipo !== "anticipo" && tipo !== "pago" && tipo !== "estado_cuenta") {
     throw new Error("Tipo de documento financiero no reconocido.");
   }
@@ -644,7 +692,8 @@ export async function crearDocumentoFinancieroPDF(opciones) {
       cliente,
       perfil,
       fechaAnt,
-      false
+      false,
+      desgloseDoc
     );
     nombreArchivo = nombreArchivoSeguroPDF("Comprobante_" + fragmentoCliente + "_" + fechaAnt, "Comprobante") + ".pdf";
     titulo = "Comprobante " + folio;
@@ -679,7 +728,8 @@ export async function crearDocumentoFinancieroPDF(opciones) {
       cliente,
       perfil,
       fechaPag,
-      false
+      false,
+      desgloseDoc
     );
     nombreArchivo = nombreArchivoSeguroPDF("ComprobantePago_" + fragmentoCliente + "_" + fechaPag, "ComprobantePago") + ".pdf";
     titulo = "Comprobante de pago " + folio;
@@ -701,7 +751,8 @@ export async function crearDocumentoFinancieroPDF(opciones) {
       cliente,
       perfil,
       fechaEst,
-      true // mostrar "Aún no hay pagos registrados" si no hay movimientos
+      true, // mostrar "Aún no hay pagos registrados" si no hay movimientos
+      desgloseDoc
     );
     nombreArchivo = nombreArchivoSeguroPDF("EstadoCuenta_" + fragmentoCliente + "_" + fechaEst, "EstadoCuenta") + ".pdf";
     titulo = "Estado de cuenta " + folio;

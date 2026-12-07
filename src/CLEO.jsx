@@ -1908,10 +1908,10 @@ var formVacio={nombre:"",negocio:"",contacto:"",origen:"Instagram",etapa:"Nuevo 
 // obtenerItemsCotizacion. cotVacio arranca con UNA fila vacía lista para
 // llenar , no con los campos legacy sueltos (concepto/cantidad/precioUnit),
 // que ya no se escriben en cotizaciones nuevas.
-var cotVacio={clienteId:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],descuento:"",tipoDescuento:"porcentaje",estatus:"Pendiente",vigencia:"",vigenciaDias:"",notas:"",anticipo:0,fechaAnticipo:"",promoVenta:"",promoVentaOtra:""};
+var cotVacio={clienteId:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],descuento:"",tipoDescuento:"porcentaje",aplicaIva:false,tasaIva:"16",estatus:"Pendiente",vigencia:"",vigenciaDias:"",notas:"",anticipo:0,fechaAnticipo:"",promoVenta:"",promoVentaOtra:""};
 var svVacio={nombre:"",precio:"",descripcion:"",condiciones:""};
 // Formulario de venta directa vacío
-var ventaVacia={tipo:"especifico",clienteId:"",concepto:"",monto:"",fecha:FECHA_HOY,etiqueta:"",eventoId:null,notas:"",nuevoNombre:"",nuevoContacto:"",nuevoNegocio:"",items:[],metodoPago:"efectivo",promoVenta:"",promoVentaOtra:"",descuento:"",tipoDescuento:"porcentaje"};
+var ventaVacia={tipo:"especifico",clienteId:"",concepto:"",monto:"",fecha:FECHA_HOY,etiqueta:"",eventoId:null,notas:"",nuevoNombre:"",nuevoContacto:"",nuevoNegocio:"",items:[],metodoPago:"efectivo",promoVenta:"",promoVentaOtra:"",descuento:"",tipoDescuento:"porcentaje",aplicaIva:false,tasaIva:"16"};
 
 // ─── PDF GENERATORS ──────────────────────────────────────────────────────────
 
@@ -2366,9 +2366,10 @@ async function generarCotizacionHTMLRespaldo(cot,cliente,perfil){
   html+='<table><thead><tr><th style="text-align:left;width:52%">Concepto</th><th class="center" style="width:10%">Cant.</th><th class="right" style="width:19%">Precio unit.</th><th class="right" style="width:19%">Total</th></tr></thead><tbody>';
 
   var itemsHtml=obtenerItemsCotizacion(cot);
-  var totalesHtml=calcularTotalesCotizacion(itemsHtml,cot.descuento,cot.tipoDescuento);
+  var totalesHtml=calcularTotalesCotizacion(itemsHtml,cot.descuento,cot.tipoDescuento,cot.aplicaIva,cot.tasaIva);
   var subtotalItems=totalesHtml.subtotal;
   var descAmt=totalesHtml.montoDescuento;
+  var ivaAmtHtml=totalesHtml.montoIva;
 
   itemsHtml.forEach(function(it,idxHtml){
     html+='<tr><td><div class="sv-name">'+escaparHTML(it.nombre)+'</div></td>';
@@ -2403,9 +2404,14 @@ async function generarCotizacionHTMLRespaldo(cot,cliente,perfil){
 
   // TOTALES
   html+='<div class="totals">';
-  if(descAmt>0){
+  if(descAmt>0||ivaAmtHtml>0){
     html+='<div class="total-line"><span>Subtotal</span><span>$'+formatoDinero(subtotalItems)+' MXN</span></div>';
-    html+='<div class="total-line discount"><span>Descuento especial <span class="badge">'+escaparHTML(cot.descuento)+(cot.tipoDescuento==="porcentaje"?"%":"")+' OFF</span></span><span>- $'+formatoDinero(Math.round(descAmt))+' MXN</span></div>';
+    if(descAmt>0){
+      html+='<div class="total-line discount"><span>Descuento especial <span class="badge">'+escaparHTML(cot.descuento)+(cot.tipoDescuento==="porcentaje"?"%":"")+' OFF</span></span><span>- $'+formatoDinero(Math.round(descAmt))+' MXN</span></div>';
+    }
+    if(ivaAmtHtml>0){
+      html+='<div class="total-line"><span>IVA ('+escaparHTML(totalesHtml.tasaIva)+'%)</span><span>$'+formatoDinero(ivaAmtHtml)+' MXN</span></div>';
+    }
   }
   pagos.forEach(function(p){
     html+='<div class="total-line paid"><span>'+escaparHTML(p.concepto||"Pago recibido")+' · '+escaparHTML(p.fecha)+'</span><span>- $'+formatoDinero(Number(p.monto))+' MXN</span></div>';
@@ -3174,11 +3180,20 @@ function aplicarDescuento(monto,descuento,tipoDescuento){
   if(desc<=0) return 0;
   return redondearDinero((tipoDescuento||"porcentaje")==="porcentaje"?Number(monto||0)*desc/100:desc);
 }
-// Única fórmula de subtotal/descuento/total a partir de un arreglo de items ,
-// usada por guardarCot, "Guardar y PDF" y cualquier otro lugar que necesite
-// el total real de una cotización , así nunca hay dos fórmulas que puedan
-// desincronizarse entre sí.
-function calcularTotalesCotizacion(items,descuento,tipoDescuento){
+// Única fórmula de subtotal/descuento/IVA/total a partir de un arreglo de
+// items , usada por guardarCot, "Guardar y PDF" y cualquier otro lugar que
+// necesite el total real de una cotización , así nunca hay dos fórmulas que
+// puedan desincronizarse entre sí.
+// `aplicaIva`/`tasaIva` son OPCIONALES (si se omiten, igual que antes de
+// este cambio: total=subtotal−descuento, sin IVA) , los 3 call sites que
+// hoy arman un total desde el asistente/flujos rápidos sin descuento
+// propio (líneas ~6148, ~6295, ~9057) NO se tocaron y siguen sin IVA,
+// exactamente igual que ya estaban.
+// Orden fijo: subtotal → −descuento → base gravable → +IVA (sobre la base
+// YA con descuento, nunca sobre el subtotal bruto) → total. El IVA nunca
+// se aplica dos veces porque siempre se calcula desde `items`/`descuento`
+// crudos , nunca sobre un total que ya lo trae incluido.
+function calcularTotalesCotizacion(items,descuento,tipoDescuento,aplicaIva,tasaIva){
   // El total de subtotal SIEMPRE se deriva de cantidad×precioUnitario de
   // cada item , nunca se confía en un it.total ya guardado (que puede
   // haber quedado desactualizado mientras el formulario todavía se estaba
@@ -3191,8 +3206,12 @@ function calcularTotalesCotizacion(items,descuento,tipoDescuento){
   var desc=redondearDinero(interpretarImporte(descuento)||0);
   var tipo=tipoDescuento||"porcentaje";
   var montoDescuento=aplicarDescuento(subtotal,desc,tipo);
-  var total=redondearDinero(Math.max(0,subtotal-montoDescuento));
-  return {subtotal:subtotal,descuento:desc,tipoDescuento:tipo,montoDescuento:montoDescuento,total:total};
+  var baseGravable=redondearDinero(Math.max(0,subtotal-montoDescuento));
+  var ivaOn=!!aplicaIva;
+  var tasa=ivaOn?redondearDinero(interpretarImporte(tasaIva)||0):0;
+  var montoIva=ivaOn&&tasa>0?redondearDinero(baseGravable*tasa/100):0;
+  var total=redondearDinero(baseGravable+montoIva);
+  return {subtotal:subtotal,descuento:desc,tipoDescuento:tipo,montoDescuento:montoDescuento,aplicaIva:ivaOn&&montoIva>0,tasaIva:montoIva>0?tasa:0,montoIva:montoIva,total:total};
 }
 // ── Función central ÚNICA para resumir una lista de items/artículos en un
 // texto de presentación , reutilizada en TODA la app (pedidos, cotizaciones,
@@ -3433,7 +3452,15 @@ function obtenerItemsInteres(cliente){
     // es un no-op exacto, porque ambos totales ya coinciden.
     if(cliente.precioInteres!==undefined&&cliente.precioInteres!==null&&cliente.precioInteres!==""){
       var totalRealInt=redondearDinero(interpretarImporte(cliente.precioInteres));
-      return separarMontoConfiableDePedido(itemsNormalizadosInt,totalRealInt).items;
+      // precioInteres puede incluir IVA (cliente.aplicaIvaInteres) , hay que
+      // reconciliar contra la base SIN IVA, nunca contra el total con
+      // impuesto , si no, el IVA quedaría "repartido" dentro del total de
+      // cada item (como si fuera parte del precio), y al convertir esta
+      // oportunidad a cotización se le volvería a sumar IVA encima,
+      // duplicándolo. El IVA vive a nivel documento, igual que el
+      // descuento, nunca a nivel renglón.
+      var baseSinIvaInt=cliente.aplicaIvaInteres?redondearDinero(totalRealInt-(Number(cliente.montoIvaInteres)||0)):totalRealInt;
+      return separarMontoConfiableDePedido(itemsNormalizadosInt,baseSinIvaInt).items;
     }
     return itemsNormalizadosInt;
   }
@@ -4584,6 +4611,30 @@ function ModalVenta(props){
           var _totalConDescuentoVDPrev=redondearDinero(Math.max(0,_montoConPromoVDPrev-_montoDescuentoVDPrev));
           return e("div",{style:{fontSize:12,color:C.textMuted}},"Te quedará en $"+formatoDinero(_totalConDescuentoVDPrev)+" (ahorro de $"+formatoDinero(_montoDescuentoVDPrev)+")");
         })()
+      ),
+      // ── IVA (opcional) ──────────────────────────────────────────────────
+      // Mismo criterio que el descuento de arriba: se calcula sobre el
+      // monto YA con promo y descuento aplicados (base gravable), apagado
+      // por defecto, tasa fija 16% esta primera versión pero guardada por
+      // operación (formVenta.tasaIva), no solo un booleano.
+      e("div",{style:{marginBottom:8}},
+        e("label",{style:{fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:8,cursor:"pointer"}},
+          e("input",{type:"checkbox",checked:!!formVenta.aplicaIva,onChange:function(ev){ setFormVenta(Object.assign({},formVenta,{aplicaIva:ev.target.checked,tasaIva:formVenta.tasaIva||"16"})); },style:{width:16,height:16,cursor:"pointer"}}),
+          "Agregar IVA ("+(formVenta.tasaIva||"16")+"%)"
+        ),
+        formVenta.aplicaIva&&(function(){
+          var _itemsVDIva=formVenta.items||[];
+          var _totalItemsVDIva=redondearDinero(_itemsVDIva.reduce(function(s,it){ return s+Number(it.cantidad||1)*redondearDinero(interpretarImporte(it.precio)); },0));
+          var _promoVDIva=(function(){ var pv=formVenta.promoVenta||""; return pv==="otra"?(formVenta.promoVentaOtra||"").trim():pv; })();
+          var _factorPagoVDIva=esProductos&&_promoVDIva==="3×2"?2:1;
+          var _montoConPromoVDIva=_itemsVDIva.length>0?redondearDinero(_totalItemsVDIva*_factorPagoVDIva):redondearDinero(interpretarImporte(formVenta.monto));
+          var _montoDescuentoVDIva=aplicarDescuento(_montoConPromoVDIva,formVenta.descuento,formVenta.tipoDescuento);
+          var _baseGravableVDIva=redondearDinero(Math.max(0,_montoConPromoVDIva-_montoDescuentoVDIva));
+          var _tasaIvaVDIva=redondearDinero(interpretarImporte(formVenta.tasaIva)||0);
+          var _montoIvaVDIva=_tasaIvaVDIva>0?redondearDinero(_baseGravableVDIva*_tasaIvaVDIva/100):0;
+          var _totalConIvaVDIva=redondearDinero(_baseGravableVDIva+_montoIvaVDIva);
+          return e("div",{style:{fontSize:12,color:C.textMuted,marginTop:6}},"IVA: $"+formatoDinero(_montoIvaVDIva)+" · Total: $"+formatoDinero(_totalConIvaVDIva));
+        })()
       )
       ), // cierra body scrollable
       e("div",{style:{padding:isMobile?"12px 24px 28px":"14px 24px",borderTop:"1px solid "+C.border,background:C.surfaceUp,display:"flex",gap:8,justifyContent:"flex-end",flexShrink:0}},
@@ -4602,10 +4653,10 @@ var formVacio={nombre:"",negocio:"",contacto:"",origen:"Instagram",etapa:"Nuevo 
 // obtenerItemsCotizacion. cotVacio arranca con UNA fila vacía lista para
 // llenar , no con los campos legacy sueltos (concepto/cantidad/precioUnit),
 // que ya no se escriben en cotizaciones nuevas.
-var cotVacio={clienteId:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],descuento:"",tipoDescuento:"porcentaje",estatus:"Pendiente",vigencia:"",vigenciaDias:"",notas:"",anticipo:0,fechaAnticipo:"",promoVenta:"",promoVentaOtra:""};
+var cotVacio={clienteId:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],descuento:"",tipoDescuento:"porcentaje",aplicaIva:false,tasaIva:"16",estatus:"Pendiente",vigencia:"",vigenciaDias:"",notas:"",anticipo:0,fechaAnticipo:"",promoVenta:"",promoVentaOtra:""};
 var svVacio={nombre:"",precio:"",descripcion:""};
 // Formulario de venta directa vacío
-var ventaVacia={tipo:"especifico",clienteId:"",concepto:"",monto:"",fecha:FECHA_HOY,etiqueta:"",eventoId:null,notas:"",nuevoNombre:"",nuevoContacto:"",nuevoNegocio:"",items:[],metodoPago:"efectivo",promoVenta:"",promoVentaOtra:"",descuento:"",tipoDescuento:"porcentaje"};
+var ventaVacia={tipo:"especifico",clienteId:"",concepto:"",monto:"",fecha:FECHA_HOY,etiqueta:"",eventoId:null,notas:"",nuevoNombre:"",nuevoContacto:"",nuevoNegocio:"",items:[],metodoPago:"efectivo",promoVenta:"",promoVentaOtra:"",descuento:"",tipoDescuento:"porcentaje",aplicaIva:false,tasaIva:"16"};
 
 // ─── PDF GENERATORS ──────────────────────────────────────────────────────────
 
@@ -7618,7 +7669,7 @@ export default function CLEO(props){
 
   // Estados de prospectos (modo productos)
   var sProsp=useState(false); var modalProspecto=sProsp[0]; var setModalProspecto=sProsp[1];
-  var formProspectoVacio={clienteId:"",nuevoNombre:"",origen:"",canalPrincipal:"",contacto:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],envioPrecio:false,notas:""};
+  var formProspectoVacio={clienteId:"",nuevoNombre:"",origen:"",canalPrincipal:"",contacto:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],envioPrecio:false,notas:"",aplicaIva:false,tasaIva:"16"};
   var sProspForm=useState(formProspectoVacio); var formProspecto=sProspForm[0]; var setFormProspecto=sProspForm[1];
   var sProspBusca=useState(""); var buscaProspecto=sProspBusca[0]; var setBuscaProspecto=sProspBusca[1];
   var sProspFiltro=useState("activas"); var filtroProspecto=sProspFiltro[0]; var setFiltroProspecto=sProspFiltro[1];
@@ -8274,7 +8325,7 @@ export default function CLEO(props){
     // items siempre vía la función central , funciona igual para
     // cotizaciones nuevas (multi-item) y legacy (un solo concepto).
     var itemsCsv=obtenerItemsCotizacion(cot);
-    var totalesCsv=calcularTotalesCotizacion(itemsCsv,cot.descuento,cot.tipoDescuento);
+    var totalesCsv=calcularTotalesCotizacion(itemsCsv,cot.descuento,cot.tipoDescuento,cot.aplicaIva,cot.tasaIva);
     return {
       "Folio":"COT-"+String(cot.id).slice(-4).padStart(4,"0"),
       "Fecha de cotización":cot.fecha||"",
@@ -8289,6 +8340,8 @@ export default function CLEO(props){
       "Subtotal":totalesCsv.subtotal,
       "Descuento":Number(cot.descuento||0),
       "Tipo de descuento":cot.tipoDescuento||"",
+      "Tasa de IVA":totalesCsv.aplicaIva?totalesCsv.tasaIva:"",
+      "Importe de IVA":totalesCsv.aplicaIva?totalesCsv.montoIva:"",
       "Total":totalCot,
       "Estado":cot.estatus||"",
       "Total pagado":totalPagadoCot,
@@ -9521,7 +9574,7 @@ export default function CLEO(props){
       // del item, así el PDF y la próxima edición las siguen mostrando.
       return {id:it.id||("it_"+Date.now()+"_"+Math.random().toString(36).slice(2,6)),catalogoId:it.catalogoId||null,nombre:it.nombre.trim(),cantidad:cantidad,precioUnitario:precioUnitario,total:redondearDinero(cantidad*precioUnitario),descripcion:it.descripcion||"",condiciones:it.condiciones||""};
     });
-    var totales=calcularTotalesCotizacion(itemsFinal,fcCot.descuento,fcCot.tipoDescuento);
+    var totales=calcularTotalesCotizacion(itemsFinal,fcCot.descuento,fcCot.tipoDescuento,fcCot.aplicaIva,fcCot.tasaIva);
     var monto=totales.total;
     var resumenFinal=resumenItemsCotizacion(itemsFinal,esProductos?"producto":"servicio");
     // Condiciones de pago , se PRECARGAN de las generales del perfil, pero
@@ -9542,7 +9595,9 @@ export default function CLEO(props){
     // siempre items, vía calcularTotalesCotizacion).
     var cantidadResumen=itemsFinal.reduce(function(s,it){ return s+it.cantidad; },0);
     var datosFinancieros={
-      subtotal:totales.subtotal,descuento:totales.descuento,tipoDescuento:totales.tipoDescuento,monto:monto,items:itemsFinal,
+      subtotal:totales.subtotal,descuento:totales.descuento,tipoDescuento:totales.tipoDescuento,
+      aplicaIva:totales.aplicaIva,tasaIva:totales.tasaIva,montoIva:totales.montoIva,
+      monto:monto,items:itemsFinal,
       concepto:resumenFinal,cantidad:cantidadResumen,precioUnit:cantidadResumen>0?monto/cantidadResumen:(itemsFinal[0]?itemsFinal[0].precioUnitario:0)
     };
     // "Sí, misma oportunidad" sin id de edición explícito: reutilizar la
@@ -9570,7 +9625,7 @@ export default function CLEO(props){
         ||pedidos.find(function(p){ return !p.cotizacionId&&String(p.clienteId)===String(fcCot.clienteId); });
       if(pedVinculado&&monto>0){
         var _pedVinculadoId=pedVinculado.id;
-        setPedidos(function(prevP){ return prevP.map(function(p){ return String(p.id)===String(_pedVinculadoId)?Object.assign({},p,{total:monto,productos:resumenFinal,cotizacionId:_effectiveEditCotId,items:itemsFinal.map(function(it){ return Object.assign({},it,{id:"it_"+Date.now()+"_"+Math.random().toString(36).slice(2,6)}); })}):p; }); });
+        setPedidos(function(prevP){ return prevP.map(function(p){ return String(p.id)===String(_pedVinculadoId)?Object.assign({},p,{total:monto,productos:resumenFinal,cotizacionId:_effectiveEditCotId,aplicaIva:totales.aplicaIva,tasaIva:totales.tasaIva,montoIva:totales.montoIva,items:itemsFinal.map(function(it){ return Object.assign({},it,{id:"it_"+Date.now()+"_"+Math.random().toString(36).slice(2,6)}); })}):p; }); });
       }
       // Sincronizar items/precioInteres/productoInteres del cliente para que la ficha refleje el desglose real de la cotización ,
       // pero SOLO si esta cotización representa la oportunidad activa. En
@@ -9582,7 +9637,7 @@ export default function CLEO(props){
       if(esProductos||cotizacionVinculadaOportunidad(cotEditadaActual)){
         setClientes(clientes.map(function(c){
           if(c.id!==Number(fcCot.clienteId)) return c;
-          var upd=Object.assign({},c,{items:itemsFinal,precioInteres:String(monto),productoInteres:resumenFinal||c.productoInteres});
+          var upd=Object.assign({},c,{items:itemsFinal,precioInteres:String(monto),productoInteres:resumenFinal||c.productoInteres,aplicaIvaInteres:totales.aplicaIva,tasaIvaInteres:totales.tasaIva,montoIvaInteres:totales.montoIva});
           // Cuando venimos de "misma oportunidad" (no edición explícita): también
           // avanzar etapa y aplicar recordatorio de seguimiento, igual que la ruta
           // de creación.
@@ -9696,7 +9751,7 @@ export default function CLEO(props){
       if(fcCot._origenPedidoId){
         var _promoFinalCot=(function(){ var pv=fcCot.promoVenta||""; return pv==="otra"?(fcCot.promoVentaOtra||"").trim():pv; })();
         if(_promoFinalCot) guardarPromoRapida(_promoFinalCot);
-        setPedidos(function(prevP){ return prevP.map(function(p){ return p.id===fcCot._origenPedidoId?Object.assign({},p,{cotizacionId:cotIdFinal,total:monto,productos:resumenFinal,items:itemsFinal.map(function(it){ return Object.assign({},it,{id:"it_"+Date.now()+"_"+Math.random().toString(36).slice(2,6)}); }),promoVenta:_promoFinalCot||null}):p; }); });
+        setPedidos(function(prevP){ return prevP.map(function(p){ return p.id===fcCot._origenPedidoId?Object.assign({},p,{cotizacionId:cotIdFinal,total:monto,productos:resumenFinal,aplicaIva:totales.aplicaIva,tasaIva:totales.tasaIva,montoIva:totales.montoIva,items:itemsFinal.map(function(it){ return Object.assign({},it,{id:"it_"+Date.now()+"_"+Math.random().toString(36).slice(2,6)}); }),promoVenta:_promoFinalCot||null}):p; }); });
       }
       // Sincronizar items/precioInteres/productoInteres del cliente para que la ficha refleje el desglose real de la cotización
       setClientes(function(prev){
@@ -9711,7 +9766,7 @@ export default function CLEO(props){
             }
             return c;
           }
-          var upd=Object.assign({},c,{items:itemsFinal,precioInteres:String(monto),productoInteres:resumenFinal||c.productoInteres});
+          var upd=Object.assign({},c,{items:itemsFinal,precioInteres:String(monto),productoInteres:resumenFinal||c.productoInteres,aplicaIvaInteres:totales.aplicaIva,tasaIvaInteres:totales.tasaIva,montoIvaInteres:totales.montoIva});
           if(fcCot._ultimoContactoAlGuardar) upd=Object.assign(upd,{ultimoContacto:fcCot._ultimoContactoAlGuardar});
           if(c.etapa!=="Ganado"&&c.etapa!=="Perdido"&&c.etapa!=="Negociacion") upd=Object.assign(upd,{etapa:"Cotizacion enviada",fechaEtapa:FECHA_HOY});
           // Espejo para Productos: el tablero de Oportunidades y las
@@ -10059,12 +10114,23 @@ export default function CLEO(props){
     guardarPromoRapida(promoVentaVD);
     var factorPagoVD=esProductos&&promoVentaVD==="3×2"?2:1;
     var montoFinal=items.length>0?redondearDinero(totalItems*factorPagoVD):redondearDinero(interpretarImporte(formVenta.monto));
+    // subtotalVD: el monto ya con promo aplicada pero ANTES de descuento/IVA
+    // , se guarda tal cual en el pedido/venta para que el comprobante
+    // pueda mostrar Subtotal→Descuento→IVA→Total sin tener que adivinarlo
+    // a partir del total final (mismo rol que cot.subtotal en cotizaciones).
+    var subtotalVD=montoFinal;
     // Descuento (opcional): se aplica DESPUÉS del factor de promo, sobre el
     // monto ya ajustado por ella , son dos recortes en secuencia, nunca al
     // mismo tiempo. Misma fórmula que usa Cotizaciones (aplicarDescuento),
     // nunca una segunda fórmula aparte.
     var montoDescuentoVD=aplicarDescuento(montoFinal,formVenta.descuento,formVenta.tipoDescuento);
     montoFinal=redondearDinero(Math.max(0,montoFinal-montoDescuentoVD));
+    // IVA (opcional): se aplica DESPUÉS del descuento, sobre la base ya
+    // gravable , nunca sobre un total que ya lo incluya (este es el único
+    // punto donde se calcula, no hay forma de que se duplique).
+    var tasaIvaVD=formVenta.aplicaIva?redondearDinero(interpretarImporte(formVenta.tasaIva)||0):0;
+    var montoIvaVD=tasaIvaVD>0?redondearDinero(montoFinal*tasaIvaVD/100):0;
+    montoFinal=redondearDinero(montoFinal+montoIvaVD);
     // Igual que en avanzarVenta: si hay productos agregados (aunque sumen
     // $0, ej. un regalo/cortesía) no se bloquea , solo se bloquea cuando de
     // verdad no hay ni productos ni un monto escrito.
@@ -10123,7 +10189,11 @@ export default function CLEO(props){
           eventoId:(formVenta.eventoId&&formVenta.eventoId!=="otro")?formVenta.eventoId:null,
           promoVenta:promoVentaVD,
           descuento:descuentoFinalVD,
-          tipoDescuento:formVenta.tipoDescuento||"porcentaje"
+          tipoDescuento:formVenta.tipoDescuento||"porcentaje",
+          subtotal:subtotalVD,
+          aplicaIva:montoIvaVD>0,
+          tasaIva:montoIvaVD>0?tasaIvaVD:0,
+          montoIva:montoIvaVD
         }
       : {
           id:Date.now(),
@@ -10144,7 +10214,11 @@ export default function CLEO(props){
           notas:formVenta.notas||"",
           entregado:formVenta.tipo==="especifico"?false:undefined,fechaEntrega:"",
           descuento:descuentoFinalVD,
-          tipoDescuento:formVenta.tipoDescuento||"porcentaje"
+          tipoDescuento:formVenta.tipoDescuento||"porcentaje",
+          subtotal:subtotalVD,
+          aplicaIva:montoIvaVD>0,
+          tasaIva:montoIvaVD>0?tasaIvaVD:0,
+          montoIva:montoIvaVD
         };
 
     // Si es especifico y eligieron crear cliente nuevo , ya se validó el
@@ -13321,7 +13395,14 @@ export default function CLEO(props){
             return {id:it.id||("it_"+Date.now()+"_"+Math.random().toString(36).slice(2,6)),catalogoId:it.catalogoId||null,nombre:it.nombre.trim(),cantidad:cantidad,precioUnitario:precioUnitario,total:redondearDinero(cantidad*precioUnitario)};
           });
           var compatOpo=buildItemsCompat(itemsFinalOpo,"producto");
-          var precioFinal=compatOpo.total>0?String(compatOpo.total):"";
+          // IVA (opcional): no hay descuento en este formulario (nunca lo
+          // hubo, es la primera vez que este modal tiene un modificador de
+          // total) , así que el orden es simplemente subtotal→+IVA→total,
+          // sin paso de descuento de por medio.
+          var tasaIvaOpo=fp.aplicaIva?redondearDinero(interpretarImporte(fp.tasaIva)||0):0;
+          var montoIvaOpo=tasaIvaOpo>0?redondearDinero(compatOpo.total*tasaIvaOpo/100):0;
+          var totalConIvaOpo=redondearDinero(compatOpo.total+montoIvaOpo);
+          var precioFinal=compatOpo.total>0?String(totalConIvaOpo):"";
           var estadoAuto=(precioFinal&&fp.envioPrecio===true)?"En seguimiento":"Nueva";
 
           // Protección temporal de la oportunidad activa (beta) , solo para
@@ -13352,6 +13433,9 @@ export default function CLEO(props){
                 items:itemsFinalOpo,
                 productoInteres:compatOpo.resumen,
                 precioInteres:precioFinal,
+                aplicaIvaInteres:montoIvaOpo>0,
+                tasaIvaInteres:montoIvaOpo>0?tasaIvaOpo:0,
+                montoIvaInteres:montoIvaOpo,
                 cantidadInteres:String(compatOpo.cantidad),
                 notasProspecto:fp.notas,
                 fechaEtapa:estadoAuto!==c.estadoProspecto?FECHA_HOY:c.fechaEtapa,
@@ -13364,6 +13448,9 @@ export default function CLEO(props){
                 items:itemsFinalOpo,
                 productoInteres:compatOpo.resumen,
                 precioInteres:precioFinal,
+                aplicaIvaInteres:montoIvaOpo>0,
+                tasaIvaInteres:montoIvaOpo>0?tasaIvaOpo:0,
+                montoIvaInteres:montoIvaOpo,
                 cantidadInteres:String(compatOpo.cantidad),
                 notasProspecto:fp.notas,
                 fechaEtapa:FECHA_HOY,
@@ -13387,6 +13474,9 @@ export default function CLEO(props){
               items:itemsFinalOpo,
               productoInteres:compatOpo.resumen,
               precioInteres:precioFinal,
+              aplicaIvaInteres:montoIvaOpo>0,
+              tasaIvaInteres:montoIvaOpo>0?tasaIvaOpo:0,
+              montoIvaInteres:montoIvaOpo,
               cantidadInteres:String(compatOpo.cantidad),
               notasProspecto:fp.notas,
               ultimoContacto:FECHA_HOY,
@@ -13436,6 +13526,8 @@ export default function CLEO(props){
             items:itemsGuardadosOpo.length>0?itemsGuardadosOpo:formProspectoVacio.items,
             envioPrecio:c.estadoProspecto==="En seguimiento",
             notas:c.notasProspecto||"",
+            aplicaIva:!!c.aplicaIvaInteres,
+            tasaIva:c.tasaIvaInteres?String(c.tasaIvaInteres):"16",
             _editandoId:c.id // flag para saber que es edición
           });
           setBuscaCliOpo("");
@@ -13536,7 +13628,11 @@ export default function CLEO(props){
                     // pregunta). Antes, crear la cotización desde este botón
                     // avanzaba el estado a "En seguimiento" pero dejaba el
                     // recordatorio viejo sobreviviendo para siempre.
-                    setFormCot(Object.assign({},cotVacio,{clienteId:String(c.id),clienteNombre:c.nombre,items:itemsOpo,_pedirSeguimientoAlGuardar:true}));
+                    // Conserva la elección de IVA capturada en la
+                    // oportunidad (c.aplicaIvaInteres/tasaIvaInteres) ,
+                    // nunca se pierde ni se vuelve a aplicar aparte al
+                    // convertir a cotización (misma tasa, mismo on/off).
+                    setFormCot(Object.assign({},cotVacio,{clienteId:String(c.id),clienteNombre:c.nombre,items:itemsOpo,_pedirSeguimientoAlGuardar:true,aplicaIva:!!c.aplicaIvaInteres,tasaIva:c.tasaIvaInteres?String(c.tasaIvaInteres):"16"}));
                     setModalCot(true);
                   }
                 }
@@ -13898,6 +13994,24 @@ export default function CLEO(props){
                   st:st,TXT:TXT
                 }),
 
+                // IVA (opcional) — junto al precio que se le va a comunicar
+                // al cliente. Primera vez que este formulario tiene su
+                // propio modificador de total (antes solo capturaba items
+                // tal cual, sin descuento ni impuesto). Apagado por
+                // defecto, tasa fija 16% pero guardada por oportunidad.
+                (formProspecto.items||[]).some(function(it){ return it.nombre.trim()&&Number(it.precioUnitario)>0; })&&e("div",null,
+                  e("label",{style:{fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:8,cursor:"pointer"}},
+                    e("input",{type:"checkbox",checked:!!formProspecto.aplicaIva,onChange:function(ev){ setFormProspecto(Object.assign({},formProspecto,{aplicaIva:ev.target.checked,tasaIva:formProspecto.tasaIva||"16"})); },style:{width:16,height:16,cursor:"pointer"}}),
+                    "Agregar IVA ("+(formProspecto.tasaIva||"16")+"%)"
+                  ),
+                  formProspecto.aplicaIva&&(function(){
+                    var _compatPrevOpo=buildItemsCompat((formProspecto.items||[]).filter(function(it){ return it.nombre&&it.nombre.trim(); }).map(function(it){ var c=Number(it.cantidad)||0; var pu=redondearDinero(interpretarImporte(it.precioUnitario)); return {id:it.id,catalogoId:it.catalogoId||null,nombre:it.nombre,cantidad:c,precioUnitario:pu,total:redondearDinero(c*pu)}; }),"producto");
+                    var _tasaPrevOpo=redondearDinero(interpretarImporte(formProspecto.tasaIva)||0);
+                    var _ivaPrevOpo=_tasaPrevOpo>0?redondearDinero(_compatPrevOpo.total*_tasaPrevOpo/100):0;
+                    return e("div",{style:{fontSize:12,color:C.textMuted,marginTop:6}},"IVA: $"+formatoDinero(_ivaPrevOpo)+" · Total: $"+formatoDinero(redondearDinero(_compatPrevOpo.total+_ivaPrevOpo)));
+                  })()
+                ),
+
                 // ¿YA LE ENVIASTE EL PRECIO? — solo cambia el estado
                 (formProspecto.items||[]).some(function(it){ return it.nombre.trim()&&Number(it.precioUnitario)>0; })&&e("div",null,
                   e("label",{style:st.lbl},"¿Ya le enviaste el precio?"),
@@ -14137,6 +14251,7 @@ export default function CLEO(props){
                         e("div",{style:{marginTop:3,fontSize:sc.textSec,fontWeight:600,color:C.ink}},ped.productos||"Sin producto"),
                         ped.promoVenta&&e("span",{style:{display:"inline-flex",alignItems:"center",marginTop:4,padding:"2px 10px",borderRadius:16,background:C.amberBg,border:"1px solid "+C.amberBorder,fontSize:11,fontWeight:700,color:C.amberText}},"🏷️ "+ped.promoVenta),
                         ped.descuento&&e("span",{style:{display:"inline-flex",alignItems:"center",marginTop:4,marginLeft:ped.promoVenta?4:0,padding:"2px 10px",borderRadius:16,background:C.greenBg,border:"1px solid "+C.greenBorder,fontSize:11,fontWeight:700,color:C.green}},"💸 "+(ped.tipoDescuento==="monto"?"$"+ped.descuento:ped.descuento+"%")+" OFF"),
+                        ped.aplicaIva&&e("span",{style:{display:"inline-flex",alignItems:"center",marginTop:4,marginLeft:4,padding:"2px 10px",borderRadius:16,background:"#EEF0FF",border:"1px solid "+C.purple,fontSize:11,fontWeight:700,color:C.purple}},"IVA "+ped.tasaIva+"%"),
                         ped.etiqueta&&e("div",{style:{marginTop:2,fontSize:sc.textLabel,color:C.textDim,overflow:"hidden",textOverflow:"ellipsis",whiteSpace:"nowrap"}},"📍 "+ped.etiqueta)
                       ),
                       totalPedido>0&&e("div",{style:{textAlign:"right",flexShrink:0}},
@@ -23608,17 +23723,36 @@ export default function CLEO(props){
               )
             ),
 
+            // IVA (opcional) , apagado por defecto. Misma tasa fija 16% para
+            // esta primera versión (sin configuración en Perfil), pero se
+            // guarda el valor numérico por operación (formCot.tasaIva) ,
+            // nunca solo un booleano, para que una cotización vieja
+            // conserve su tasa aunque la tasa general cambie después.
+            e("div",{style:{marginBottom:12,display:"flex",alignItems:"center",justifyContent:"space-between",gap:10}},
+              e("label",{style:{fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:8,cursor:"pointer"}},
+                e("input",{type:"checkbox",checked:!!formCot.aplicaIva,onChange:function(ev){ setFormCot(Object.assign({},formCot,{aplicaIva:ev.target.checked,tasaIva:formCot.tasaIva||"16"})); },style:{width:16,height:16,cursor:"pointer"}}),
+                "Agregar IVA ("+(formCot.tasaIva||"16")+"%)"
+              )
+            ),
+
             // Total final , usa la MISMA función central que guardarCot y
             // "Guardar y PDF" , nunca una fórmula aparte que se pueda
             // desincronizar.
             (function(){
-              var totalesPreview=calcularTotalesCotizacion(formCot.items,formCot.descuento,formCot.tipoDescuento);
-              return e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center",padding:"10px 14px",background:totalesPreview.total>0?C.greenBg:C.bg,borderRadius:10,border:"1px solid "+(totalesPreview.total>0?C.greenBorder:C.border)}},
-                e("div",null,
-                  e("div",{style:{fontSize:11,color:C.textMuted,marginBottom:2}},totalesPreview.montoDescuento>0?"Total con descuento":"Total"),
-                  totalesPreview.montoDescuento>0&&e("div",{style:{fontSize:11,color:C.textDim}},"Ahorro: $"+formatoDinero(Math.round(totalesPreview.montoDescuento)))
+              var totalesPreview=calcularTotalesCotizacion(formCot.items,formCot.descuento,formCot.tipoDescuento,formCot.aplicaIva,formCot.tasaIva);
+              return e("div",{style:{borderRadius:10,border:"1px solid "+(totalesPreview.total>0?C.greenBorder:C.border),background:totalesPreview.total>0?C.greenBg:C.bg,padding:"10px 14px"}},
+                (totalesPreview.montoDescuento>0||totalesPreview.montoIva>0)&&e("div",{style:{fontSize:12,color:C.textMuted,marginBottom:6,display:"flex",flexDirection:"column",gap:2}},
+                  e("div",{style:{display:"flex",justifyContent:"space-between"}},e("span",null,"Subtotal"),e("span",null,"$"+formatoDinero(totalesPreview.subtotal))),
+                  totalesPreview.montoDescuento>0&&e("div",{style:{display:"flex",justifyContent:"space-between"}},e("span",null,"Descuento"),e("span",null,"−$"+formatoDinero(Math.round(totalesPreview.montoDescuento)))),
+                  totalesPreview.montoIva>0&&e("div",{style:{display:"flex",justifyContent:"space-between"}},e("span",null,"IVA ("+totalesPreview.tasaIva+"%)"),e("span",null,"$"+formatoDinero(totalesPreview.montoIva)))
                 ),
-                e("div",{style:{fontSize:20,fontWeight:700,color:totalesPreview.total>0?C.green:C.textMuted}},"$"+formatoDinero(totalesPreview.total))
+                e("div",{style:{display:"flex",justifyContent:"space-between",alignItems:"center"}},
+                  e("div",null,
+                    e("div",{style:{fontSize:11,color:C.textMuted,marginBottom:2}},totalesPreview.montoDescuento>0?"Total con descuento":"Total"),
+                    totalesPreview.montoDescuento>0&&e("div",{style:{fontSize:11,color:C.textDim}},"Ahorro: $"+formatoDinero(Math.round(totalesPreview.montoDescuento)))
+                  ),
+                  e("div",{style:{fontSize:20,fontWeight:700,color:totalesPreview.total>0?C.green:C.textMuted}},"$"+formatoDinero(totalesPreview.total))
+                )
               );
             })()
           ),
@@ -23712,7 +23846,7 @@ export default function CLEO(props){
                 // cotización , mismos campos que guardarCot, por renglón.
                 return {id:it.id,catalogoId:it.catalogoId||null,nombre:it.nombre.trim(),cantidad:cantidad,precioUnitario:precioUnitario,total:redondearDinero(cantidad*precioUnitario),descripcion:it.descripcion||"",condiciones:it.condiciones||""};
               });
-              var totalesPDF=calcularTotalesCotizacion(itemsParaPDF,formCot.descuento,formCot.tipoDescuento);
+              var totalesPDF=calcularTotalesCotizacion(itemsParaPDF,formCot.descuento,formCot.tipoDescuento,formCot.aplicaIva,formCot.tasaIva);
               var cantidadResumenPDF=itemsParaPDF.reduce(function(s,it){ return s+it.cantidad; },0);
               var cotParaPDF=Object.assign({},formCot,{
                 id:editCotId||Date.now(),
@@ -23724,6 +23858,9 @@ export default function CLEO(props){
                 subtotal:totalesPDF.subtotal,
                 descuento:totalesPDF.descuento,
                 tipoDescuento:totalesPDF.tipoDescuento,
+                aplicaIva:totalesPDF.aplicaIva,
+                tasaIva:totalesPDF.tasaIva,
+                montoIva:totalesPDF.montoIva,
                 monto:totalesPDF.total,
                 fecha:FECHA_HOY,
               });
