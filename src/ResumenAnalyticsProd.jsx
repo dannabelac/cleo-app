@@ -458,13 +458,13 @@ function GraficaEventos({ eventos, eventosPorId, metsEventos, eventoActivo, onSe
 // productos distintos en un total general (cada fila es independiente).
 // `filas` ya viene de obtenerProductosMasVendidos (CLEO.jsx) — agrupado por
 // catalogoId cuando existe, con descuentos/promos ya reconciliados.
-function ProductosVendidosPeriodo({ filas, lblRango, isMobile, onVerRegistro, formatoDinero }) {
+function ProductosVendidosPeriodo({ filas, lblRango, isMobile, onVerRegistro, formatoDinero, titulo, vacio }) {
   return (
     <div>
-      <div style={{ fontSize: 11, fontWeight: 800, color: "#4A5068", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2 }}>Productos vendidos en el período</div>
+      <div style={{ fontSize: 11, fontWeight: 800, color: "#4A5068", textTransform: "uppercase", letterSpacing: "0.08em", marginBottom: 2 }}>{titulo || "Productos vendidos en el período"}</div>
       <div style={{ fontSize: 12, color: "#9CA3AF", marginBottom: 10 }}>{lblRango}</div>
       {filas.length === 0 ? (
-        <div style={{ fontSize: 13, color: "#6E7489" }}>Sin ventas con desglose por producto en este período.</div>
+        <div style={{ fontSize: 13, color: "#6E7489" }}>{vacio || "Sin ventas con desglose por producto en este período."}</div>
       ) : (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
           {filas.map((p, i) => (
@@ -1316,6 +1316,45 @@ export default function ResumenAnalyticsProd({
     (esProductos && obtenerProductosMasVendidos) ? obtenerProductosMasVendidos(pedidosVendidosPeriodo) : [],
     [pedidosVendidosPeriodo, esProductos]
   );
+  // Equivalente para Servicios: no existe un concepto de catalogoId/SKU para
+  // servicios (ventas no trae ese campo), así que se agrupa por nombre
+  // normalizado — mismo criterio exacto que ya usa agregarMetricas() arriba
+  // para ventaSet (item.nombre||item.concepto, item.total||precioUnitario*
+  // cantidad, v.concepto+v.monto como respaldo), solo que aquí cada
+  // servicio queda en su propia fila en vez de fundirse en un solo objeto.
+  const ventasVendidasPeriodo = useMemo(() =>
+    ventas.filter(v => enRangoFechas(v.fecha, rangoPeriodo.desde, rangoPeriodo.hasta)),
+    [rangoPeriodo.desde, rangoPeriodo.hasta, ventas]
+  );
+  const serviciosPeriodo = useMemo(() => {
+    if (esProductos) return [];
+    const grupos = {};
+    const orden = [];
+    // sinDesglose: true solo mientras el grupo nunca haya recibido una
+    // cantidad REAL (venta por "concepto" suelto, sin items) — en cuanto
+    // llega una contribución con unidades reales pasa a false, igual que
+    // obtenerProductosMasVendidos muestra "—" en vez de inventar "0".
+    const acumular = (nombre, unidades, monto, conUnidadReal) => {
+      const clave = nombre.trim().toLowerCase();
+      if (!grupos[clave]) { grupos[clave] = { nombre: nombre.trim(), unidades: 0, monto: 0, sinDesglose: true }; orden.push(clave); }
+      grupos[clave].unidades += unidades;
+      grupos[clave].monto += monto;
+      if (conUnidadReal) grupos[clave].sinDesglose = false;
+    };
+    ventasVendidasPeriodo.forEach(v => {
+      const items = (v.items || []).filter(it => it.nombre || it.concepto);
+      if (items.length > 0) {
+        items.forEach(item => {
+          const nombre = item.nombre || item.concepto || "Sin nombre";
+          const monto = Number(item.total || Number(item.precioUnitario || 0) * Number(item.cantidad || 1));
+          acumular(nombre, Number(item.cantidad || 1), monto, true);
+        });
+      } else if (v.concepto) {
+        acumular(v.concepto, 0, Number(v.monto || 0), false);
+      }
+    });
+    return orden.map(k => grupos[k]).sort((a, b) => b.monto - a.monto);
+  }, [ventasVendidasPeriodo, esProductos]);
   // Sin selección válida → sin detalle (no se abre automáticamente el de un
   // día vacío). Solo se abre cuando el usuario toca una barra.
   const diaMostradoPeriodo = (diaActivoPeriodo && diasPeriodo.includes(diaActivoPeriodo)) ? diaActivoPeriodo : null;
@@ -1675,11 +1714,13 @@ export default function ResumenAnalyticsProd({
                 <GraficaVentasPeriodo dias={diasPeriodo} datos={metPeriodo.porDia} diaActivo={diaMostradoPeriodo} onSelect={setDiaActivoPeriodo} isMobile={isMobile} formatoDinero={formatoDinero} parseFechaLocal={parseFechaLocal} FECHA_HOY={FECHA_HOY} />
               </div>
 
-              {esProductos && (
-                <div style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid #EDEFF5" }}>
+              <div style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid #EDEFF5" }}>
+                {esProductos ? (
                   <ProductosVendidosPeriodo filas={productosPeriodo} lblRango={labelRango(rangoPeriodo.desde, rangoPeriodo.hasta)} isMobile={isMobile} onVerRegistro={verRegistros} formatoDinero={formatoDinero} />
-                </div>
-              )}
+                ) : (
+                  <ProductosVendidosPeriodo filas={serviciosPeriodo} lblRango={labelRango(rangoPeriodo.desde, rangoPeriodo.hasta)} isMobile={isMobile} onVerRegistro={verRegistros} formatoDinero={formatoDinero} titulo="Servicios vendidos en el período" vacio="Sin ventas con desglose por servicio en este período." />
+                )}
+              </div>
 
               {diaMostradoPeriodo && metDiaPeriodo && (
                 <div style={{ marginTop: 22, paddingTop: 20, borderTop: "1px solid #EDEFF5" }}>
