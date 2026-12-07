@@ -5220,7 +5220,11 @@ export default function CLEO(props){
   var s12e2=useState(false); var bannerInvDismissed=s12e2[0]; var setBannerInvDismissed=s12e2[1];
   var s12e3=useState("todos"); var invFiltro=s12e3[0]; var setInvFiltro=s12e3[1];
   var s12e4=useState(null); var invEditId=s12e4[0]; var setInvEditId=s12e4[1];
-  var s12e5=useState({stock:"",stockMinimo:""}); var invEditForm=s12e5[0]; var setInvEditForm=s12e5[1];
+  var s12e5=useState({stock:"",stockMinimo:"",unidades:""}); var invEditForm=s12e5[0]; var setInvEditForm=s12e5[1];
+  // invEditModo: "agregar" (sumar unidades recibidas, default) | "corregir" (fijar total absoluto tras contar)
+  var s12e4b=useState("agregar"); var invEditModo=s12e4b[0]; var setInvEditModo=s12e4b[1];
+  // invGuardandoId: bloquea doble clic en Guardar mientras se procesa el mismo producto
+  var s12e4c=useState(null); var invGuardandoId=s12e4c[0]; var setInvGuardandoId=s12e4c[1];
   var s12e6=useState(""); var invBusqueda=s12e6[0]; var setInvBusqueda=s12e6[1];
   var s12e7=useState(null); var invDetalleId=s12e7[0]; var setInvDetalleId=s12e7[1];
   var s12e8=useState(false); var invGestionarAbierto=s12e8[0]; var setInvGestionarAbierto=s12e8[1];
@@ -16327,8 +16331,8 @@ export default function CLEO(props){
                     },"Registrar salida"),
                     e("button",{type:"button",
                       style:{cursor:"pointer",height:32,padding:"0 13px",borderRadius:16,border:"1.5px solid #E3E6EF",background:"#FFFFFF",color:"#0E1328",fontSize:12.5,fontWeight:700,fontFamily:FONT_CLEO,display:"inline-flex",alignItems:"center",gap:5,whiteSpace:"nowrap"},
-                      onClick:function(ev){ ev.stopPropagation(); setInvEditId(p.id); setInvDetalleId(null); setInvVentaId(null); setInvEditForm({stock:String(p.stock),stockMinimo:p.stockMinimo!=null?String(p.stockMinimo):""}); }
-                    },r20PencilSvg,"Cambiar cantidad"),
+                      onClick:function(ev){ ev.stopPropagation(); setInvEditId(p.id); setInvDetalleId(null); setInvVentaId(null); setInvEditModo("agregar"); setInvGuardandoId(null); setInvEditForm({stock:String(p.stock),stockMinimo:p.stockMinimo!=null?String(p.stockMinimo):"",unidades:""}); }
+                    },r20PencilSvg,"Agregar unidades"),
                     e("button",{type:"button",
                       style:{cursor:"pointer",width:32,height:32,borderRadius:16,border:"1.5px solid #E3E6EF",background:"#FFFFFF",color:"#6E7489",display:"flex",alignItems:"center",justifyContent:"center",flexShrink:0},
                       onClick:function(ev){ ev.stopPropagation(); setInvDetalleId(detalleAbierto?null:p.id); }
@@ -16347,8 +16351,8 @@ export default function CLEO(props){
                   },"Registrar salida"),
                   e("button",{type:"button",
                     style:{cursor:"pointer",flex:1,height:40,borderRadius:20,border:"1.5px solid #E3E6EF",background:"#FFFFFF",color:"#0E1328",fontSize:13.5,fontWeight:700,fontFamily:FONT_CLEO,display:"inline-flex",alignItems:"center",justifyContent:"center",gap:5},
-                    onClick:function(ev){ ev.stopPropagation(); setInvEditId(p.id); setInvDetalleId(null); setInvVentaId(null); setInvEditForm({stock:String(p.stock),stockMinimo:p.stockMinimo!=null?String(p.stockMinimo):""}); }
-                  },r20PencilSvg,"Cambiar cantidad")
+                    onClick:function(ev){ ev.stopPropagation(); setInvEditId(p.id); setInvDetalleId(null); setInvVentaId(null); setInvEditModo("agregar"); setInvGuardandoId(null); setInvEditForm({stock:String(p.stock),stockMinimo:p.stockMinimo!=null?String(p.stockMinimo):"",unidades:""}); }
+                  },r20PencilSvg,"Agregar unidades")
                 ),
 
                 // ── Detalle (separados + historial)
@@ -16479,17 +16483,94 @@ export default function CLEO(props){
                   )
                 ),
 
-                // ── Form Cambiar cantidad
-                editando&&e("div",{style:{borderTop:"1px solid "+C.border,background:C.surfaceUp,padding:"10px "+(isMobile?"12px":"16px")}},
+                // ── Form Agregar unidades (modo por defecto: sumar lo recibido)
+                editando&&invEditModo==="agregar"&&(function(){
+                  var unidadesNum=invEditForm.unidades!==""?Number(invEditForm.unidades):null;
+                  var unidadesValidas=unidadesNum!=null&&unidadesNum>0&&!isNaN(unidadesNum);
+                  var totalNuevo=unidadesValidas?p.stock+unidadesNum:null;
+                  var dispNuevo=unidadesValidas?Math.max(0,totalNuevo-(p._apartados||0)):null;
+                  var guardandoEste=invGuardandoId===p.id;
+                  return e("div",{style:{borderTop:"1px solid "+C.border,background:C.surfaceUp,padding:"10px "+(isMobile?"12px":"16px")}},
+
+                    // Fila 1: pregunta a la izquierda, input a la derecha
+                    e("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:6}},
+                      e("div",null,
+                        e("div",{style:{fontSize:13,fontWeight:600,color:C.text,marginBottom:2}},
+                          "¿Cuántas ",e("span",{style:{color:C.purple}},p.nombre)," vas a agregar?"
+                        ),
+                        e("div",{style:{fontSize:11,color:C.textMuted}},
+                          "Escribe solo la cantidad que quieres sumar a tu inventario."
+                        )
+                      ),
+                      e("input",{type:"number",min:"1",inputMode:"numeric",autoFocus:true,
+                        value:invEditForm.unidades,
+                        onChange:function(ev){ setInvEditForm(Object.assign({},invEditForm,{unidades:ev.target.value})); },
+                        placeholder:"0",
+                        style:Object.assign({},st.inp,{
+                          fontSize:16,fontWeight:700,textAlign:"center",
+                          width:72,padding:"6px 8px",marginBottom:0,flexShrink:0
+                        })
+                      })
+                    ),
+
+                    // Fila 2: resultado inmediato (preview antes de guardar)
+                    e("div",{style:{fontSize:12,minHeight:16,marginBottom:10,lineHeight:1.4,color:unidadesValidas?C.green:C.textMuted}},
+                      unidadesValidas
+                        ?"Agregarás "+unidadesNum+" unidad"+(unidadesNum===1?"":"es")+". Tendrás "+totalNuevo+" en total y "+dispNuevo+" disponible"+(dispNuevo===1?"":"s")+"."
+                        :null
+                    ),
+
+                    // Enlace a la corrección absoluta
+                    e("div",{style:{marginBottom:10}},
+                      e("button",{type:"button",
+                        style:{cursor:"pointer",padding:0,border:"none",background:"transparent",fontSize:12,color:C.purple,fontWeight:600,textDecoration:"underline"},
+                        onClick:function(){ setInvEditModo("corregir"); setInvEditForm(Object.assign({},invEditForm,{stock:String(p.stock)})); }
+                      },"Corregir total después de contar")
+                    ),
+
+                    // Fila 4: desactivar a la izquierda, botones a la derecha
+                    e("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:8}},
+                      e("button",{type:"button",
+                        style:{cursor:"pointer",padding:0,border:"none",background:"transparent",fontSize:11,color:C.red,flexShrink:0},
+                        onClick:function(){
+                          setProductosCat(productosCat.map(function(x){ return x.id===p.id?Object.assign({},x,{inventarioActivo:false,stock:null,stockMinimo:null}):x; }));
+                          setInvEditId(null);
+                        }
+                      },"Desactivar"),
+                      e("div",{style:{display:"flex",gap:8}},
+                        e("button",{type:"button",
+                          style:{cursor:"pointer",padding:"8px 16px",borderRadius:8,border:"1px solid "+C.border,background:"transparent",fontSize:13,color:C.textMuted,fontWeight:500},
+                          onClick:function(){ setInvEditId(null); setInvGuardandoId(null); }
+                        },"Cancelar"),
+                        e("button",{type:"button",disabled:!unidadesValidas||guardandoEste,
+                          style:{cursor:(!unidadesValidas||guardandoEste)?"not-allowed":"pointer",padding:"8px 16px",borderRadius:8,border:"none",background:(!unidadesValidas||guardandoEste)?"#D1D5DB":C.purple,fontSize:13,color:"#fff",fontWeight:600},
+                          onClick:function(){
+                            if(!unidadesValidas||guardandoEste) return;
+                            setInvGuardandoId(p.id);
+                            guardarCantidad(p.id,totalNuevo,p.stockMinimo,p.stock);
+                          }
+                        },"Agregar unidades")
+                      )
+                    )
+                  );
+                })(),
+
+                // ── Form Corregir total (ajuste absoluto tras contar físicamente)
+                editando&&invEditModo==="corregir"&&e("div",{style:{borderTop:"1px solid "+C.border,background:C.surfaceUp,padding:"10px "+(isMobile?"12px":"16px")}},
+
+                  e("button",{type:"button",
+                    style:{cursor:"pointer",padding:0,border:"none",background:"transparent",fontSize:11,color:C.textMuted,marginBottom:8},
+                    onClick:function(){ setInvEditModo("agregar"); }
+                  },"← Volver a agregar unidades"),
 
                   // Fila 1: pregunta a la izquierda, input a la derecha
                   e("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:6}},
                     e("div",null,
                       e("div",{style:{fontSize:13,fontWeight:600,color:C.text,marginBottom:2}},
-                        "¿Cuántas ",e("span",{style:{color:C.purple}},p.nombre)," tienes ahora?"
+                        "¿Cuántas ",e("span",{style:{color:C.purple}},p.nombre)," tienes ahora en total?"
                       ),
                       e("div",{style:{fontSize:11,color:C.textMuted}},
-                        "Cuenta las que ya separaste para pedidos."
+                        "Cuenta también las que ya separaste para pedidos y eventos."
                       )
                     ),
                     e("input",{type:"number",min:"0",inputMode:"numeric",autoFocus:true,
@@ -16546,12 +16627,13 @@ export default function CLEO(props){
                     e("div",{style:{display:"flex",gap:8}},
                       e("button",{type:"button",
                         style:{cursor:"pointer",padding:"8px 16px",borderRadius:8,border:"1px solid "+C.border,background:"transparent",fontSize:13,color:C.textMuted,fontWeight:500},
-                        onClick:function(){ setInvEditId(null); }
+                        onClick:function(){ setInvEditId(null); setInvGuardandoId(null); }
                       },"Cancelar"),
-                      e("button",{type:"button",disabled:!stockNuevoValido,
-                        style:{cursor:!stockNuevoValido?"not-allowed":"pointer",padding:"8px 16px",borderRadius:8,border:"none",background:!stockNuevoValido?"#D1D5DB":C.purple,fontSize:13,color:"#fff",fontWeight:600},
+                      e("button",{type:"button",disabled:!stockNuevoValido||invGuardandoId===p.id,
+                        style:{cursor:(!stockNuevoValido||invGuardandoId===p.id)?"not-allowed":"pointer",padding:"8px 16px",borderRadius:8,border:"none",background:(!stockNuevoValido||invGuardandoId===p.id)?"#D1D5DB":C.purple,fontSize:13,color:"#fff",fontWeight:600},
                         onClick:function(){
-                          if(!stockNuevoValido) return;
+                          if(!stockNuevoValido||invGuardandoId===p.id) return;
+                          setInvGuardandoId(p.id);
                           var nm=invEditForm.stockMinimo!==""?Number(invEditForm.stockMinimo):p.stockMinimo;
                           guardarCantidad(p.id,Number(invEditForm.stock),nm!=null?nm:null,p.stock);
                         }
@@ -17910,6 +17992,7 @@ export default function CLEO(props){
         periodo:periodo,setPeriodo:setPeriodo,
         formatoDinero:formatoDinero,parseFechaLocal:parseFechaLocal,fmtFechaLocal:fmtFechaLocal,enRangoFechas:enRangoFechas,
         obtenerItemsPedido:obtenerItemsPedido,calcularCostoUnitario:calcularCostoUnitario,
+        obtenerProductosMasVendidos:obtenerProductosMasVendidos,
         tienePrecioReal:tienePrecioReal,saldoPendienteDe:saldoPendienteDe,obtenerReversionIngresoPedido:obtenerReversionIngresoPedido,
         setVista:setVista,
         setFiltroPedido:setFiltroPedido,setFiltroPedidoPeriodo:setFiltroPedidoPeriodo,setFiltroPedidoSaldo:setFiltroPedidoSaldo,
