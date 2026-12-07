@@ -16496,10 +16496,10 @@ export default function CLEO(props){
                     e("div",{style:{display:"flex",alignItems:"center",justifyContent:"space-between",gap:12,marginBottom:6}},
                       e("div",null,
                         e("div",{style:{fontSize:13,fontWeight:600,color:C.text,marginBottom:2}},
-                          "¿Cuántas ",e("span",{style:{color:C.purple}},p.nombre)," recibiste?"
+                          "¿Cuántas ",e("span",{style:{color:C.purple}},p.nombre)," vas a agregar?"
                         ),
                         e("div",{style:{fontSize:11,color:C.textMuted}},
-                          "Solo lo nuevo que llegó — CLEO lo suma a lo que ya tienes."
+                          "Escribe solo la cantidad que quieres sumar a tu inventario."
                         )
                       ),
                       e("input",{type:"number",min:"1",inputMode:"numeric",autoFocus:true,
