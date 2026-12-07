@@ -1,7 +1,13 @@
--- 142: IVA opcional en pedidos/cotizaciones/oportunidades + descuento+IVA en
+-- 144: IVA opcional en pedidos/cotizaciones/oportunidades + descuento+IVA en
 -- ventas (Servicios), construido ESPECÍFICAMENTE sobre la definición REAL y
 -- vigente de Cleo Pruebas (consultada en vivo con
 -- 127-introspeccion-funciones-vigentes-cleo-pruebas.sql, solo lectura).
+--
+-- Renumerado de 142 a 144: 142 ya se usó para elegibilidad automática de
+-- WhatsApp y 143 ya está tomado por 143-persistir-onboarding-listo-dual.sql
+-- (confirmado por el propio comentario dentro de la función viva de Cleo
+-- Pruebas) — ninguno de los dos vive en este repo local, así que la
+-- numeración secuencial habría colisionado sin este chequeo.
 --
 -- Por qué un archivo separado de 126-iva-productos-servicios.sql: Cleo
 -- Pruebas ya tiene en producción propia varios fixes que la rama de
