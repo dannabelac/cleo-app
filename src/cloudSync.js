@@ -808,6 +808,18 @@ export function startCloudSync(userId, onEstadoCambia, baselineInicial) {
               Object.assign({ durationMs: Date.now() - _tInicioGuardar }, _metricasGuardado), 'dual');
             return { estado: 'conflicto' };
           }
+          // sin_perfil: todavía no existe negocio porque la persona no ha
+          // elegido Productos/Servicios (p.ej. el primer sync automático al
+          // montar la sesión, antes del onboarding) -- espera de
+          // configuración, nunca acceso vencido ni error real. No avisa
+          // nada (sería ruido antes de que la persona haga nada), y el
+          // snapshot NUNCA se marca como enviado (ultimoEnviado no
+          // cambia más abajo), así que en cuanto exista tipoPerfil el
+          // siguiente guardado (automático a los 5s, o un forzarSync
+          // manual) lo sube completo, sin perder nada.
+          if (result.estado === 'sin_perfil') {
+            return { estado: 'sin_perfil' };
+          }
           if (result.estado !== 'ok') {
             console.error('cloudSync dual: cleo_dual_flush estado inesperado', result);
             avisar('error');
@@ -960,7 +972,10 @@ export function startCloudSync(userId, onEstadoCambia, baselineInicial) {
     // arriesgar sobrescribir nada mientras la persona no haya decidido.
     if (conflictoPendiente) return Promise.resolve({ estado: "conflicto" });
     function intentarDeNuevoSiHizoFalta(resultado) {
-      if (resultado.estado === "error" || resultado.estado === "conflicto") return resultado;
+      // "sin_perfil" se detiene por la misma razón -- reintentar aquí mismo
+      // no serviría de nada mientras la persona no elija Productos/
+      // Servicios, el ciclo automático de 5s ya se encarga en cuanto exista.
+      if (resultado.estado === "error" || resultado.estado === "conflicto" || resultado.estado === "sin_perfil") return resultado;
       var snapActual = JSON.stringify(leerSnapshotLocalStorage());
       if (snapActual === ultimoEnviado) return resultado; // ya no queda nada pendiente
       return sincronizar().then(intentarDeNuevoSiHizoFalta);
