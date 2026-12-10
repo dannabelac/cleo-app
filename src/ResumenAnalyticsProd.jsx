@@ -1379,6 +1379,17 @@ export default function ResumenAnalyticsProd({
     });
     return orden.map(k => grupos[k]).sort((a, b) => b.monto - a.monto);
   }, [ventasVendidasPeriodo, esProductos]);
+  // "Unidades vendidas" en el período: misma fuente exacta que el desglose
+  // por producto/servicio de abajo (productosPeriodo/serviciosPeriodo) — ya
+  // agrupado por catalogoId/nombre (sin duplicar) y con las unidades
+  // físicamente entregadas en promociones (obtenerItemsPedido ya guarda la
+  // cantidad real entregada, no la cobrada). La fila "Venta sin desglose
+  // por producto" trae unidades:null (Number(null)=0), así que nunca se
+  // inventa una cantidad para una venta sin ese detalle.
+  const unidadesVendidasPeriodo = useMemo(() =>
+    (esProductos ? productosPeriodo : serviciosPeriodo).reduce((s, r) => s + (Number(r.unidades) || 0), 0),
+    [productosPeriodo, serviciosPeriodo, esProductos]
+  );
   // Sin selección válida → sin detalle (no se abre automáticamente el de un
   // día vacío). Solo se abre cuando el usuario toca una barra.
   const diaMostradoPeriodo = (diaActivoPeriodo && diasPeriodo.includes(diaActivoPeriodo)) ? diaActivoPeriodo : null;
@@ -1729,15 +1740,21 @@ export default function ResumenAnalyticsProd({
                 <button type="button" onClick={() => irPeriodo(1)} disabled={!puedeAvanzarPeriodo} style={{ fontSize: 12, fontWeight: 700, color: puedeAvanzarPeriodo ? "#3F4BD0" : "#C7CBDB", background: puedeAvanzarPeriodo ? "#EEF0FF" : "#F4F5FA", border: "none", borderRadius: 14, padding: "7px 12px", cursor: puedeAvanzarPeriodo ? "pointer" : "default", fontFamily: "inherit" }}>Período siguiente →</button>
               </div>
 
-              <div style={{ marginTop: 14, marginBottom: 4 }}>
-                <span style={{ fontSize: 13, color: "#4A5068" }}>Total vendido{ivaPeriodo > 0 ? " (incluye IVA cuando aplica)" : ""}: </span>
-                <span style={{ fontSize: 15, fontWeight: 800, color: "#0E1328" }}>{metPeriodo.montoVendido > 0 ? "$" + formatoDinero(metPeriodo.montoVendido) : "$0"}</span>
-                {ivaPeriodo > 0 && (
-                  <div style={{ marginTop: 2 }}>
-                    <span style={{ fontSize: 12, color: "#9CA3AF" }}>Venta sin IVA: </span>
-                    <span style={{ fontSize: 12, color: "#9CA3AF", fontWeight: 700 }}>${formatoDinero(Math.max(0, metPeriodo.montoVendido - ivaPeriodo))}</span>
-                  </div>
-                )}
+              <div style={{ display: "flex", gap: 20, flexWrap: "wrap", marginTop: 14, marginBottom: 4 }}>
+                <div>
+                  <span style={{ fontSize: 13, color: "#4A5068" }}>Total vendido{ivaPeriodo > 0 ? " (incluye IVA cuando aplica)" : ""}: </span>
+                  <span style={{ fontSize: 15, fontWeight: 800, color: "#0E1328" }}>{metPeriodo.montoVendido > 0 ? "$" + formatoDinero(metPeriodo.montoVendido) : "$0"}</span>
+                  {ivaPeriodo > 0 && (
+                    <div style={{ marginTop: 2 }}>
+                      <span style={{ fontSize: 12, color: "#9CA3AF" }}>Venta sin IVA: </span>
+                      <span style={{ fontSize: 12, color: "#9CA3AF", fontWeight: 700 }}>${formatoDinero(Math.max(0, metPeriodo.montoVendido - ivaPeriodo))}</span>
+                    </div>
+                  )}
+                </div>
+                <div>
+                  <span style={{ fontSize: 13, color: "#4A5068" }}>Unidades vendidas: </span>
+                  <span style={{ fontSize: 15, fontWeight: 800, color: "#0E1328" }}>{unidadesVendidasPeriodo}</span>
+                </div>
               </div>
 
               <div style={{ marginTop: 14 }}>
