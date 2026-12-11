@@ -6788,6 +6788,13 @@ export default function CLEO(props){
     guardarPromoRapida(promoVentaFinalPed);
     var _factorPagoNP=promoVentaFinalPed==="3×2"?2:1;
     var itemsFinalPedConInv=calcularInvItemsParaNuevoPedido(itemsFinalPed,promoVentaFinalPed);
+    // IVA (opcional): se aplica sobre el subtotal YA con la promo aplicada,
+    // mismo criterio exacto que crearPedidoDesdeVenta/guardarVentaDirecta ,
+    // nunca se duplica ni se calcula aparte.
+    var subtotalPedNP=redondearDinero(totalPed*_factorPagoNP);
+    var _aplicaIvaNP=!!fp.aplicaIva;
+    var _tasaIvaNP=_aplicaIvaNP?redondearDinero(interpretarImporte(fp.tasaIva)||0):0;
+    var _montoIvaNP=_tasaIvaNP>0?redondearDinero(subtotalPedNP*_tasaIvaNP/100):0;
     var nuevoPedBase={
       id:"ped_"+Date.now(),
       clienteId:clienteIdFinal,
@@ -6797,7 +6804,11 @@ export default function CLEO(props){
       // de confirmar , ver el mismo comentario en crearPedidoDesdeVenta.
       itemsConfirmacion:itemsFinalPed,montoConfirmacion:totalPed,
       cantidad:cantidadResumenPed,
-      total:redondearDinero(totalPed*_factorPagoNP),
+      total:redondearDinero(subtotalPedNP+_montoIvaNP),
+      subtotal:subtotalPedNP,
+      aplicaIva:_montoIvaNP>0,
+      tasaIva:_montoIvaNP>0?_tasaIvaNP:0,
+      montoIva:_montoIvaNP,
       estadoPedido:"preparando",
       notas:fp.notas||"",
       fechaEntrega:fp.fechaEntrega||"",
@@ -8010,7 +8021,7 @@ export default function CLEO(props){
     return function(){ window.removeEventListener("storage",onStoragePromos); };
   },[]);
   var sNuevoPedidoModal=useState(false); var nuevoPedidoModal=sNuevoPedidoModal[0]; var setNuevoPedidoModal=sNuevoPedidoModal[1];
-  var pedidoVacio={clienteId:"",nuevoNombre:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],anticipo:"",metodoPago:"efectivo",fechaEntrega:"",notas:"",oportunidadRespuesta:null,promoVenta:"",promoVentaOtra:""};
+  var pedidoVacio={clienteId:"",nuevoNombre:"",items:[{id:"it_"+Date.now(),catalogoId:null,nombre:"",cantidad:1,precioUnitario:"",total:0}],anticipo:"",metodoPago:"efectivo",fechaEntrega:"",notas:"",oportunidadRespuesta:null,promoVenta:"",promoVentaOtra:"",aplicaIva:false,tasaIva:"16"};
   var sNuevoPedidoForm=useState(pedidoVacio); var nuevoPedidoForm=sNuevoPedidoForm[0]; var setNuevoPedidoForm=sNuevoPedidoForm[1];
   var sBuscaCliPed=useState(""); var buscaCliPed=sBuscaCliPed[0]; var setBuscaCliPed=sBuscaCliPed[1];
   var sGuardarProdOpo=useState(null); var guardarProdOpo=sGuardarProdOpo[0]; var setGuardarProdOpo=sGuardarProdOpo[1];
@@ -14867,6 +14878,21 @@ export default function CLEO(props){
                     nuevoPedidoForm.promoVenta==="otra"&&e("input",{value:nuevoPedidoForm.promoVentaOtra||"",onChange:function(ev){ setNuevoPedidoForm(Object.assign({},nuevoPedidoForm,{promoVentaOtra:ev.target.value})); },placeholder:"ej. 2da unidad mitad de precio",style:Object.assign({},st.inp,{marginBottom:0,fontSize:13})})
                   );
                 })(),
+
+                // IVA (opcional) , mismo patrón que ModalVenta/"Cerré una venta".
+                e("div",null,
+                  e("label",{style:{fontSize:13,fontWeight:600,color:C.text,display:"flex",alignItems:"center",gap:8,cursor:"pointer"}},
+                    e("input",{type:"checkbox",checked:!!nuevoPedidoForm.aplicaIva,onChange:function(ev){ setNuevoPedidoForm(Object.assign({},nuevoPedidoForm,{aplicaIva:ev.target.checked,tasaIva:nuevoPedidoForm.tasaIva||"16"})); },style:{width:16,height:16,cursor:"pointer"}}),
+                    "Agregar IVA ("+(nuevoPedidoForm.tasaIva||"16")+"%)"
+                  ),
+                  nuevoPedidoForm.aplicaIva&&(function(){
+                    var _factorPrevNP=nuevoPedidoForm.promoVenta==="3×2"?2:1;
+                    var _subtotalPrevNP=redondearDinero((nuevoPedidoForm.items||[]).reduce(function(s,it){ var c=Number(it.cantidad)||0; var pu=redondearDinero(interpretarImporte(it.precioUnitario)); return s+c*pu; },0)*_factorPrevNP);
+                    var _tasaPrevNP=redondearDinero(interpretarImporte(nuevoPedidoForm.tasaIva)||0);
+                    var _ivaPrevNP=_tasaPrevNP>0?redondearDinero(_subtotalPrevNP*_tasaPrevNP/100):0;
+                    return e("div",{style:{fontSize:12,color:C.textMuted,marginTop:6}},"IVA: $"+formatoDinero(_ivaPrevNP)+" · Total: $"+formatoDinero(redondearDinero(_subtotalPrevNP+_ivaPrevNP)));
+                  })()
+                ),
 
                 // ANTICIPO
                 e("div",null,
